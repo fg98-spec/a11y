@@ -1,50 +1,16 @@
-name: 幕间 · GitHub 云构建
-
+name: 云端构建
 on:
   push:
-    branches: [main]
   workflow_dispatch:
-
-permissions:
-  contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: github-pages
-  cancel-in-progress: true
-
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Smoke check
-        run: |
-          test -f index.html && test -f sw.js && test -f manifest.webmanifest
-          node -e "const s=require('fs').readFileSync('index.html','utf8');if(!s.includes('</html>'))throw new Error('incomplete');console.log('static ok')"
-
-      - name: Write build info
-        run: |
-          printf '{"sha":"%s","run":"%s","builtAt":"%s"}\n' "${GITHUB_SHA:0:7}" "$GITHUB_RUN_NUMBER" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > version.json
-
-      - name: Configure Pages
-        uses: actions/configure-pages@v5
-
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+      - uses: actions/checkout@v4
+      - name: 编译
+        run: dotnet publish src/PmAssistant.csproj -c Release -o out
+      - name: 上传成品
+        uses: actions/upload-artifact@v4
         with:
-          path: .
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+          name: PmAssistant
+          path: out/
