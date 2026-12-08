@@ -816,8 +816,12 @@ namespace PmAssistant
         void UpdatePreview()
         {
             if (previewFlow == null) return;
-            foreach (Control c in previewFlow.Controls) c.Dispose();
-            previewFlow.Controls.Clear();
+            while (previewFlow.Controls.Count > 0)
+            {
+                var c = previewFlow.Controls[0];
+                previewFlow.Controls.RemoveAt(0);
+                c.Dispose();
+            }
             string name = txtFolderName.Text.Trim();
             if (name == "")
             {
