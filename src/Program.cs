@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -27,6 +29,373 @@ namespace PmAssistant
         }
     }
 
+    // ================= 新拟物化视觉系统 =================
+    static class Neu
+    {
+        public static readonly Color Base = Color.FromArgb(228, 233, 242);
+        public static readonly Color Light = Color.FromArgb(255, 255, 255);
+        public static readonly Color Dark = Color.FromArgb(163, 177, 198);
+        public static readonly Color Ink = Color.FromArgb(51, 65, 92);
+        public static readonly Color Muted = Color.FromArgb(124, 139, 163);
+        public static readonly Color Accent = Color.FromArgb(47, 107, 255);   // 主轴电蓝
+        public static readonly Color Amber = Color.FromArgb(245, 158, 11);    // 切削琥珀
+        public static readonly Color Green = Color.FromArgb(34, 160, 107);    // 冷却液绿
+        public static readonly Color Red = Color.FromArgb(229, 72, 77);       // 报警红
+        public static readonly Color Teal = Color.FromArgb(14, 165, 165);     // 刀路青
+        public static readonly Font F = new Font("Microsoft YaHei UI", 9F);
+        public static readonly Font FB = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
+        public static readonly Font FS = new Font("Microsoft YaHei UI", 8.5F);
+        public static readonly Font FT = new Font("Microsoft YaHei UI", 13F, FontStyle.Bold);
+
+        public static GraphicsPath Round(Rectangle r, int rad)
+        {
+            var p = new GraphicsPath();
+            int d = Math.Max(2, rad * 2);
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        public static void Raised(Graphics g, Rectangle r, int rad, int dist, float boost)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            const int steps = 5;
+            for (int i = steps; i >= 1; i--)
+            {
+                int off = (int)Math.Ceiling((double)dist * i / steps);
+                int a = (int)((18 + boost) * (steps - i + 1) / (float)steps);
+                using (var p = Round(new Rectangle(r.X + off, r.Y + off, r.Width, r.Height), rad))
+                using (var b = new SolidBrush(Color.FromArgb(Math.Min(a, 60), Dark))) g.FillPath(b, p);
+                using (var p = Round(new Rectangle(r.X - off, r.Y - off, r.Width, r.Height), rad))
+                using (var b = new SolidBrush(Color.FromArgb(Math.Min(a + 12, 95), Light))) g.FillPath(b, p);
+            }
+            using (var p = Round(r, rad)) using (var b = new SolidBrush(Base)) g.FillPath(b, p);
+        }
+
+        public static void Inset(Graphics g, Rectangle r, int rad)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var p = Round(r, rad)) using (var b = new SolidBrush(Base)) g.FillPath(b, p);
+            for (int i = 0; i < 3; i++)
+            {
+                var rr = Rectangle.Inflate(r, -(i + 1), -(i + 1));
+                if (rr.Width < 6 || rr.Height < 6) break;
+                int a = 58 - i * 17;
+                using (var p = Round(rr, Math.Max(2, rad - i)))
+                using (var br = new LinearGradientBrush(new Rectangle(r.X - 1, r.Y - 1, r.Width + 2, r.Height + 2),
+                    Color.FromArgb(a, Dark), Color.FromArgb(a, Light), LinearGradientMode.ForwardDiagonal))
+                using (var pen = new Pen(br, 1.6f)) g.DrawPath(pen, p);
+            }
+        }
+
+        public static void Db(Control c)
+        {
+            c.SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                       ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+    }
+
+    class NeuButton : Control
+    {
+        public string Kind = "";
+        bool pressed, hover;
+        public NeuButton(string text)
+        {
+            Text = text; Neu.Db(this);
+            Size = new Size(130, 38); Cursor = Cursors.Hand;
+            Font = Neu.F; ForeColor = Neu.Ink; Margin = new Padding(4);
+        }
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; pressed = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { pressed = true; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { pressed = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            var r = new Rectangle(3, 3, Width - 7, Height - 7);
+            if (pressed) Neu.Inset(g, r, 12);
+            else Neu.Raised(g, r, 12, hover ? 7 : 5, hover ? 8 : 0);
+            Color tc = Kind == "primary" ? Neu.Accent : Kind == "danger" ? Neu.Red : Neu.Ink;
+            TextRenderer.DrawText(g, Text, Kind == "" ? Neu.F : Neu.FB, r, tc,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            if (Kind == "primary")
+                using (var b = new SolidBrush(Color.FromArgb(140, Neu.Accent)))
+                using (var p = Neu.Round(new Rectangle(r.X + r.Width / 2 - 14, r.Bottom - 7, 28, 3), 2)) g.FillPath(b, p);
+            if (Focused)
+                using (var p = Neu.Round(r, 12))
+                using (var pen = new Pen(Color.FromArgb(90, Neu.Accent), 1.5f)) g.DrawPath(pen, p);
+        }
+    }
+
+    class NeuCheck : Control
+    {
+        bool ck;
+        public event EventHandler CheckedChanged;
+        public bool Checked { get { return ck; } set { if (ck != value) { ck = value; Invalidate(); if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty); } } }
+        public NeuCheck(string text)
+        {
+            Text = text; Neu.Db(this); Font = Neu.F; Cursor = Cursors.Hand; Margin = new Padding(4, 6, 4, 4);
+            SizeTo();
+        }
+        void SizeTo()
+        {
+            var w = TextRenderer.MeasureText(Text, Neu.F).Width;
+            Size = new Size(52 + w + 6, 30);
+        }
+        protected override void OnTextChanged(EventArgs e) { SizeTo(); base.OnTextChanged(e); }
+        protected override void OnMouseClick(MouseEventArgs e) { Checked = !Checked; base.OnMouseClick(e); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
+            int pw = 44, ph = 22, y = (Height - ph) / 2;
+            var groove = new Rectangle(0, y, pw, ph);
+            Neu.Inset(g, groove, ph / 2);
+            if (ck)
+                using (var p = Neu.Round(Rectangle.Inflate(groove, -2, -2), ph / 2))
+                using (var b = new SolidBrush(Color.FromArgb(70, Neu.Accent))) g.FillPath(b, p);
+            int kx = ck ? pw - 21 : 3;
+            var knob = new Rectangle(kx, y + 2, 18, 18);
+            using (var p = Neu.Round(knob, 9))
+            using (var b = new SolidBrush(ck ? Neu.Accent : Neu.Light)) g.FillPath(b, p);
+            using (var p = Neu.Round(knob, 9))
+            using (var pen = new Pen(Color.FromArgb(70, Neu.Dark), 1f)) g.DrawPath(pen, p);
+            TextRenderer.DrawText(g, Text, Neu.F, new Rectangle(pw + 8, 0, Width - pw - 8, Height), Neu.Ink,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+        }
+    }
+
+    class NeuText : Panel
+    {
+        public TextBox Inner = new TextBox();
+        public NeuText(int w, string text = "", bool multi = false, int h = 32)
+        {
+            Neu.Db(this); BackColor = Neu.Base; Size = new Size(w, h);
+            Padding = new Padding(11, 7, 11, 6); Margin = new Padding(4);
+            Inner.BorderStyle = BorderStyle.None; Inner.BackColor = Neu.Base;
+            Inner.ForeColor = Neu.Ink; Inner.Font = Neu.F; Inner.Dock = DockStyle.Fill;
+            Inner.Multiline = multi;
+            if (multi) { Inner.ScrollBars = ScrollBars.Vertical; Inner.WordWrap = false; }
+            Inner.Text = text;
+            Controls.Add(Inner);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Neu.Inset(e.Graphics, new Rectangle(1, 1, Width - 3, Height - 3), 10);
+            base.OnPaint(e);
+        }
+        public override string Text { get { return Inner.Text; } set { Inner.Text = value; } }
+        public string[] Lines { get { return Inner.Lines; } set { Inner.Lines = value; } }
+        public bool ReadOnly { get { return Inner.ReadOnly; } set { Inner.ReadOnly = value; Inner.ForeColor = Neu.Muted; } }
+        public void AppendText(string s) { Inner.AppendText(s); }
+        public new event EventHandler TextChanged { add { Inner.TextChanged += value; } remove { Inner.TextChanged -= value; } }
+    }
+
+    class NeuCombo : Panel
+    {
+        public ComboBox Inner = new ComboBox();
+        public NeuCombo(int w)
+        {
+            Neu.Db(this); BackColor = Neu.Base; Size = new Size(w, 34);
+            Padding = new Padding(9, 5, 6, 5); Margin = new Padding(4);
+            Inner.FlatStyle = FlatStyle.Flat; Inner.BackColor = Neu.Base; Inner.ForeColor = Neu.Ink;
+            Inner.Font = Neu.F; Inner.Dock = DockStyle.Fill;
+            Inner.DrawMode = DrawMode.OwnerDrawFixed; Inner.ItemHeight = 26;
+            Inner.DrawItem += (s, e) =>
+            {
+                if (e.Index < 0) return;
+                bool sel = (e.State & DrawItemState.Selected) != 0;
+                using (var b = new SolidBrush(sel ? Color.FromArgb(36, Neu.Accent) : Neu.Base)) e.Graphics.FillRectangle(b, e.Bounds);
+                TextRenderer.DrawText(e.Graphics, Convert.ToString(Inner.Items[e.Index]), Neu.F, e.Bounds, Neu.Ink,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+            };
+            Controls.Add(Inner);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Neu.Inset(e.Graphics, new Rectangle(1, 1, Width - 3, Height - 3), 10);
+            base.OnPaint(e);
+        }
+        public ComboBox.ObjectCollection Items { get { return Inner.Items; } }
+        public object SelectedItem { get { return Inner.SelectedItem; } set { Inner.SelectedItem = value; } }
+        public int SelectedIndex { get { return Inner.SelectedIndex; } set { Inner.SelectedIndex = value; } }
+        public override string Text { get { return Inner.Text; } set { Inner.Text = value; } }
+        public ComboBoxStyle DropDownStyle { get { return Inner.DropDownStyle; } set { Inner.DropDownStyle = value; } }
+        public new event EventHandler SelectedIndexChanged { add { Inner.SelectedIndexChanged += value; } remove { Inner.SelectedIndexChanged -= value; } }
+        public new event EventHandler TextChanged { add { Inner.TextChanged += value; } remove { Inner.TextChanged -= value; } }
+    }
+
+    class NeuSlider : Control
+    {
+        int min = 1, max = 200, val = 10; bool drag;
+        public event EventHandler ValueChanged;
+        public int Minimum { get { return min; } set { min = value; Invalidate(); } }
+        public int Maximum { get { return max; } set { max = value; Invalidate(); } }
+        public int Value { get { return val; } set { int v = Math.Max(min, Math.Min(max, value)); if (v != val) { val = v; Invalidate(); if (ValueChanged != null) ValueChanged(this, EventArgs.Empty); } } }
+        public NeuSlider() { Neu.Db(this); Size = new Size(260, 30); Cursor = Cursors.Hand; Margin = new Padding(4, 6, 4, 4); }
+        int KnobX() { return 10 + (int)((Width - 20) * (val - min) / (float)Math.Max(1, max - min)); }
+        void FromMouse(int x) { Value = min + (int)Math.Round((Math.Max(10, Math.Min(Width - 10, x)) - 10) / (float)(Width - 20) * (max - min)); }
+        protected override void OnMouseDown(MouseEventArgs e) { drag = true; FromMouse(e.X); base.OnMouseDown(e); }
+        protected override void OnMouseMove(MouseEventArgs e) { if (drag) FromMouse(e.X); base.OnMouseMove(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { drag = false; base.OnMouseUp(e); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
+            var groove = new Rectangle(8, Height / 2 - 4, Width - 16, 8);
+            Neu.Inset(g, groove, 4);
+            int kx = KnobX();
+            using (var p = Neu.Round(new Rectangle(groove.X, groove.Y, Math.Max(4, kx - groove.X), groove.Height), 4))
+            using (var b = new SolidBrush(Color.FromArgb(130, Neu.Accent))) g.FillPath(b, p);
+            var knob = new Rectangle(kx - 10, Height / 2 - 10, 20, 20);
+            using (var p = Neu.Round(knob, 10)) using (var b = new SolidBrush(Neu.Light)) g.FillPath(b, p);
+            using (var p = Neu.Round(knob, 10)) using (var pen = new Pen(drag ? Neu.Accent : Neu.Dark, 1.6f)) g.DrawPath(pen, p);
+        }
+    }
+
+    class NeuChip : Control
+    {
+        public NeuChip(string t)
+        {
+            Text = t; Neu.Db(this); Font = Neu.FS;
+            Size = new Size(TextRenderer.MeasureText(t, Neu.FS).Width + 18, 26);
+            Margin = new Padding(3);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Neu.Raised(e.Graphics, new Rectangle(2, 2, Width - 5, Height - 5), 12, 3, 0);
+            TextRenderer.DrawText(e.Graphics, Text, Neu.FS, ClientRectangle, Neu.Ink,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+    }
+
+    class NeuCard : Panel
+    {
+        public FlowLayoutPanel Body = new FlowLayoutPanel();
+        public NeuCard(string title, int w)
+        {
+            Neu.Db(this); BackColor = Neu.Base; Width = w; AutoSize = true;
+            AutoSizeMode = AutoSizeMode.GrowAndShrink; Margin = new Padding(0, 0, 0, 16);
+            Body.FlowDirection = FlowDirection.TopDown; Body.WrapContents = true;
+            Body.AutoSize = true; Body.Dock = DockStyle.Top; Body.BackColor = Neu.Base;
+            Body.Padding = new Padding(16, 12, 16, 14);
+            if (title != "")
+            {
+                var t = new Label { Text = title, Font = Neu.FB, ForeColor = Neu.Ink, AutoSize = true, Margin = new Padding(0, 0, 0, 8) };
+                Body.Controls.Add(t);
+            }
+            Controls.Add(Body);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Neu.Raised(e.Graphics, new Rectangle(4, 4, Width - 9, Height - 9), 16, 6, 0);
+            base.OnPaint(e);
+        }
+    }
+
+    class NeuStatus : Control
+    {
+        Color led = Neu.Muted; string msg = "未对接";
+        public NeuStatus() { Neu.Db(this); Size = new Size(360, 36); Margin = new Padding(6, 4, 6, 4); }
+        public void Set(string m, Color c) { msg = m; led = c; Invalidate(); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Neu.Inset(g, new Rectangle(1, 1, Width - 3, Height - 3), 16);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var b = new SolidBrush(Color.FromArgb(60, led))) g.FillEllipse(b, 12, 10, 16, 16);
+            using (var b = new SolidBrush(led)) g.FillEllipse(b, 16, 14, 8, 8);
+            TextRenderer.DrawText(g, msg, Neu.F, new Rectangle(36, 0, Width - 42, Height), Neu.Ink,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+        }
+    }
+
+    class NeuLogo : Control
+    {
+        public NeuLogo() { Neu.Db(this); Size = new Size(46, 46); Margin = new Padding(4, 2, 8, 2); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Neu.Raised(g, new Rectangle(3, 3, 40, 40), 14, 5, 0);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var b = new SolidBrush(Neu.Accent)) g.FillRectangle(b, 20, 10, 6, 16);
+            using (var p = new Pen(Neu.Teal, 2f)) { g.DrawLine(p, 20, 14, 26, 18); g.DrawLine(p, 20, 19, 26, 23); }
+            using (var b = new SolidBrush(Neu.Amber)) g.FillPolygon(b, new Point[] { new Point(20, 26), new Point(26, 26), new Point(23, 33) });
+        }
+    }
+
+    class NeuTabs : Control
+    {
+        public class TabCollection
+        {
+            NeuTabs o; List<TabPage> list = new List<TabPage>();
+            public TabCollection(NeuTabs owner) { o = owner; }
+            public void Add(TabPage p) { list.Add(p); o.Register(p); }
+            public int Count { get { return list.Count; } }
+            public TabPage this[int i] { get { return list[i]; } }
+        }
+        public TabCollection TabPages;
+        Panel content = new Panel();
+        List<Rectangle> hits = new List<Rectangle>();
+        int sel = -1; const int HH = 54;
+        public NeuTabs()
+        {
+            Neu.Db(this); BackColor = Neu.Base; TabPages = new TabCollection(this);
+            Padding = new Padding(0, HH, 0, 0);
+            content.Dock = DockStyle.Fill; content.BackColor = Neu.Base;
+            Controls.Add(content);
+        }
+        public void Register(TabPage p)
+        {
+            p.Dock = DockStyle.Fill; p.BackColor = Neu.Base; p.Visible = false;
+            content.Controls.Add(p);
+            if (sel < 0) SelectedIndex = 0;
+            Invalidate();
+        }
+        public int SelectedIndex
+        {
+            get { return sel; }
+            set
+            {
+                if (value < 0 || value >= TabPages.Count) return;
+                sel = value;
+                for (int i = 0; i < TabPages.Count; i++) TabPages[i].Visible = i == sel;
+                Invalidate();
+            }
+        }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            for (int i = 0; i < hits.Count; i++) if (hits[i].Contains(e.Location)) { SelectedIndex = i; break; }
+            base.OnMouseDown(e);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; hits.Clear();
+            int x = 10;
+            for (int i = 0; i < TabPages.Count; i++)
+            {
+                string t = TabPages[i].Text;
+                int w = TextRenderer.MeasureText(t, Neu.FB).Width + 34;
+                var r = new Rectangle(x, 10, w, 36); hits.Add(r);
+                if (i == sel)
+                {
+                    Neu.Raised(g, r, 14, 5, 4);
+                    TextRenderer.DrawText(g, t, Neu.FB, r, Neu.Accent, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    using (var b = new SolidBrush(Neu.Accent))
+                    using (var p = Neu.Round(new Rectangle(r.X + r.Width / 2 - 12, r.Bottom - 6, 24, 3), 2)) g.FillPath(b, p);
+                }
+                else
+                {
+                    TextRenderer.DrawText(g, t, Neu.F, r, Neu.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                }
+                x += w + 8;
+            }
+            using (var b = new SolidBrush(Color.FromArgb(50, Neu.Dark))) g.FillRectangle(b, 0, HH - 2, Width, 1);
+        }
+    }
+
+    // ================= 数据与对接（保持不变） =================
     public class ToolItem
     {
         public string 刀具 { get; set; }
@@ -202,59 +571,75 @@ namespace PmAssistant
         }
     }
 
+    // ================= 主窗体 =================
     public class MainForm : Form
     {
         Config cfg; PmBridge pm = new PmBridge();
-        string cfgDir, currentProject = ""; bool connecting = false;
-        Label lblStatus, lblProject, lblPreview;
-        TextBox txtCustomer, txtName, txtRoot, txtSubs, txtCmd, txtLog,
+        string cfgDir, currentProject = ""; bool connecting = false, syncingCount = false;
+        NeuStatus status; Label lblProject, lblTotal;
+        NeuText txtCustomer, txtName, txtRoot, txtSubs, txtCmd, txtLog,
                 txtVc, txtD, txtZ, txtFz, txtN, txtF, txtNotes, txtExe, txtMacro, txtDiag,
                 txtFolderName, txtStart, txtStep, txtCount, txtPad;
-        ComboBox cmbRecent, cmbLib, cmbTemplate, cmbFolderType;
-        CheckBox chkAutoStart, chkAutoToday, chkNumbered;
+        NeuCombo cmbRecent, cmbLib, cmbTemplate, cmbFolderType;
+        NeuCheck chkAutoStart, chkAutoToday, chkNumbered;
+        NeuSlider sldCount;
+        FlowLayoutPanel previewFlow;
         DataGridView grid; BindingList<ToolItem> rows = new BindingList<ToolItem>();
-        TabControl tabs;
+        NeuTabs tabs;
         string PendingDir { get { return Path.Combine(cfgDir, "pending_macros"); } }
 
         public MainForm()
         {
             cfgDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PmAssistant");
             cfg = Config.Load(cfgDir);
-            Text = "PM加工助手 v1.1 —— PowerMill 辅助模块";
-            Font = new Font("Microsoft YaHei UI", 9F);
-            Size = new Size(1030, 800);
+            Text = "PM 加工助手 · 新拟物化控制台";
+            Font = Neu.F; BackColor = Neu.Base;
+            Size = new Size(1080, 840); MinimumSize = new Size(960, 660);
             StartPosition = FormStartPosition.CenterScreen;
 
-            lblStatus = new Label { Text = "未对接", ForeColor = Color.Gray, AutoSize = true, Margin = new Padding(3, 10, 3, 0) };
-            lblProject = new Label { Text = "当前项目: (无)", AutoSize = true, Margin = new Padding(3, 6, 3, 0) };
-            var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-            top.Controls.Add(Row(lblStatus, B("启动并对接", (s, e) => StartAndConnect(), 140), B("重新对接", (s, e) => { pm.Disconnect(); StartAndConnect(); }, 100)));
+            status = new NeuStatus();
+            lblProject = new Label { Text = "当前项目: (无)", AutoSize = true, ForeColor = Neu.Muted, Font = Neu.FS, Margin = new Padding(6, 8, 4, 4) };
+            var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Neu.Base, Padding = new Padding(10, 8, 10, 4) };
+            var head = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Neu.Base };
+            head.Controls.Add(new NeuLogo());
+            head.Controls.Add(new Label { Text = "PM 加工助手", Font = Neu.FT, ForeColor = Neu.Ink, AutoSize = true, Margin = new Padding(0, 10, 16, 0) });
+            head.Controls.Add(status);
+            head.Controls.Add(B("启动并对接", (s, e) => StartAndConnect(), 140, "primary"));
+            head.Controls.Add(B("重新对接", (s, e) => { pm.Disconnect(); StartAndConnect(); }, 110));
+            top.Controls.Add(head);
             top.Controls.Add(Row(lblProject));
 
-            tabs = new TabControl { Dock = DockStyle.Fill };
+            tabs = new NeuTabs { Dock = DockStyle.Fill };
             BuildProjectTab(); BuildPmTab(); BuildToolTab(); BuildCalcTab(); BuildSettingsTab();
             Controls.Add(tabs); Controls.Add(top);
             FormClosing += (s, e) => { SaveUiToCfg(); cfg.Save(cfgDir); };
             Shown += (s, e) => { if (cfg.AutoToday) CreateProject(true); if (cfg.AutoStart) StartAndConnect(); };
         }
 
-        static Button B(string text, EventHandler onClick, int w = 130)
-        { var b = new Button { Text = text, Width = w, Height = 30, Margin = new Padding(3) }; b.Click += onClick; return b; }
-        static TextBox T(int w, string text = "", bool multi = false, int h = 24)
-        {
-            var t = new TextBox { Width = w, Text = text, Multiline = multi, Height = h, Margin = new Padding(3) };
-            if (multi) { t.ScrollBars = ScrollBars.Vertical; t.WordWrap = false; }
-            return t;
-        }
-        static Label L(string text) { return new Label { Text = text, AutoSize = true, Margin = new Padding(3, 9, 3, 0) }; }
+        static NeuButton B(string text, EventHandler onClick, int w = 130, string kind = "")
+        { var b = new NeuButton(text) { Kind = kind, Width = w }; b.Click += onClick; return b; }
+        static NeuText T(int w, string text = "", bool multi = false, int h = 32) { return new NeuText(w, text, multi, h); }
+        static Label L(string text) { return new Label { Text = text, AutoSize = true, ForeColor = Neu.Muted, Margin = new Padding(4, 10, 4, 0) }; }
         static FlowLayoutPanel Row(params Control[] cs)
-        { var f = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) }; f.Controls.AddRange(cs); return f; }
+        { var f = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), BackColor = Neu.Base }; f.Controls.AddRange(cs); return f; }
         static FlowLayoutPanel Page()
-        { return new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(6) }; }
+        { return new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(14, 12, 14, 12), BackColor = Neu.Base }; }
         TabPage NewTab(string title, out FlowLayoutPanel p)
         { p = Page(); var t = new TabPage(title); t.Controls.Add(p); tabs.TabPages.Add(t); return t; }
+        NeuCard Card(FlowLayoutPanel page, string title)
+        { var c = new NeuCard(title, 990); page.Controls.Add(c); return c; }
+        Control Stepper(NeuText box, int min, int max)
+        {
+            var p = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0), BackColor = Neu.Base };
+            var minus = new NeuButton("−") { Size = new Size(32, 32), Margin = new Padding(2, 4, 2, 4) };
+            var plus = new NeuButton("+") { Size = new Size(32, 32), Margin = new Padding(2, 4, 2, 4) };
+            minus.Click += (s, e) => { int v; int.TryParse(box.Text, out v); box.Text = Math.Max(min, v - 1).ToString(); };
+            plus.Click += (s, e) => { int v; int.TryParse(box.Text, out v); box.Text = Math.Min(max, v + 1).ToString(); };
+            p.Controls.Add(minus); p.Controls.Add(box); p.Controls.Add(plus);
+            return p;
+        }
 
-        void SetStatus(string s, Color c) { lblStatus.Text = s; lblStatus.ForeColor = c; }
+        void SetStatus(string s, Color c) { status.Set(s, c); }
         void Log(string s)
         {
             string line = "[" + DateTime.Now.ToString("HH:mm:ss") + "] " + s + "\r\n";
@@ -265,7 +650,7 @@ namespace PmAssistant
         bool RequireProject()
         {
             if (currentProject == "" || !Directory.Exists(currentProject))
-            { MessageBox.Show("请先在[项目/文件夹]页创建或选择项目。"); return false; }
+            { MessageBox.Show("请先在[项目]页创建或选择项目。"); return false; }
             return true;
         }
         void SetProject(string path)
@@ -298,23 +683,24 @@ namespace PmAssistant
             cfg.Numbered = chkNumbered.Checked;
         }
 
-        // ---------- ① Windows项目文件夹(附加功能) ----------
+        // ---------- ① 项目 ----------
         void BuildProjectTab()
         {
-            FlowLayoutPanel p; NewTab("① 项目/文件夹", out p);
+            FlowLayoutPanel p; NewTab("① 项目", out p);
+            var card = Card(p, "Windows 项目文件夹");
             txtCustomer = T(130); txtName = T(180); txtRoot = T(360, cfg.RootDir);
-            txtSubs = T(320, string.Join("\r\n", cfg.SubFolders), true, 140);
-            cmbRecent = new ComboBox { Width = 520, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(3) };
+            cmbRecent = new NeuCombo(520); cmbRecent.DropDownStyle = ComboBoxStyle.DropDownList;
             RefreshRecent();
             cmbRecent.SelectedIndexChanged += (s, e) => { var path = cmbRecent.SelectedItem as string; if (path != null) SetProject(path); };
-            chkAutoToday = new CheckBox { Text = "启动助手时自动创建今日项目文件夹", AutoSize = true, Checked = cfg.AutoToday, Margin = new Padding(3, 8, 3, 3) };
-            p.Controls.Add(Row(L("客户"), txtCustomer, L("项目名"), txtName));
-            p.Controls.Add(Row(L("根目录"), txtRoot, B("浏览…", (s, e) => { using (var d = new FolderBrowserDialog()) { if (d.ShowDialog() == DialogResult.OK) txtRoot.Text = d.SelectedPath; } }, 80)));
-            p.Controls.Add(Row(B("创建项目文件夹", (s, e) => CreateProject(false), 150), B("打开项目文件夹", (s, e) => OpenDir(currentProject), 150), B("备份项目(ZIP)", (s, e) => BackupProject(), 140)));
-            p.Controls.Add(Row(chkAutoToday));
-            p.Controls.Add(Row(L("最近项目"), cmbRecent));
-            p.Controls.Add(Row(L("子文件夹模板(每行一个，创建时按此生成)")));
-            p.Controls.Add(Row(txtSubs));
+            chkAutoToday = new NeuCheck("启动时自动创建今日项目文件夹") { Checked = cfg.AutoToday };
+            card.Body.Controls.Add(Row(L("客户"), txtCustomer, L("项目名"), txtName));
+            card.Body.Controls.Add(Row(L("根目录"), txtRoot, B("浏览…", (s, e) => { using (var d = new FolderBrowserDialog()) { if (d.ShowDialog() == DialogResult.OK) txtRoot.Text = d.SelectedPath; } }, 90)));
+            card.Body.Controls.Add(Row(B("创建项目文件夹", (s, e) => CreateProject(false), 160, "primary"), B("打开项目文件夹", (s, e) => OpenDir(currentProject), 150), B("备份项目(ZIP)", (s, e) => BackupProject(), 140)));
+            card.Body.Controls.Add(Row(chkAutoToday));
+            card.Body.Controls.Add(Row(L("最近项目"), cmbRecent));
+            var card2 = Card(p, "子文件夹模板（每行一个）");
+            txtSubs = T(340, string.Join("\r\n", cfg.SubFolders), true, 150);
+            card2.Body.Controls.Add(Row(txtSubs));
         }
 
         void CreateProject(bool silent)
@@ -356,39 +742,50 @@ namespace PmAssistant
             catch (Exception ex) { MessageBox.Show("备份失败: " + ex.Message); }
         }
 
-        // ---------- ② PM资源管理器批量建文件夹 + 对接 ----------
+        // ---------- ② PM 批量建文件夹 ----------
         void BuildPmTab()
         {
-            FlowLayoutPanel p; NewTab("② PM建文件夹/对接", out p);
-            cmbFolderType = new ComboBox { Width = 150, DropDownStyle = ComboBoxStyle.DropDown, Margin = new Padding(3) };
+            FlowLayoutPanel p; NewTab("② PM建文件夹", out p);
+            var card = Card(p, "在 PowerMill 资源管理器中批量建文件夹 · 名字完全自定义");
+            cmbFolderType = new NeuCombo(160);
             cmbFolderType.Items.AddRange(new object[] { "NCProgram", "Toolpath", "Tool", "Boundary", "Pattern", "Workplane", "FeatureSet", "Model", "StockModel" });
             cmbFolderType.Text = cfg.FolderType;
-            txtFolderName = T(170, cfg.FolderName);
-            chkNumbered = new CheckBox { Text = "带编号", AutoSize = true, Checked = cfg.Numbered, Margin = new Padding(3, 8, 3, 3) };
-            txtStart = T(55, cfg.NumStart.ToString());
-            txtStep = T(55, cfg.NumStep.ToString());
-            txtCount = T(55, cfg.NumCount.ToString());
-            txtPad = T(40, cfg.NumPad.ToString());
-            lblPreview = new Label { AutoSize = true, ForeColor = Color.DarkBlue, Margin = new Padding(3, 9, 3, 0) };
-            txtCmd = T(560, "print par terse '1+1'");
-            txtLog = T(930, "", true, 280); txtLog.ReadOnly = true;
+            txtFolderName = T(180, cfg.FolderName);
+            chkNumbered = new NeuCheck("带编号") { Checked = cfg.Numbered };
+            txtStart = T(56, cfg.NumStart.ToString());
+            txtStep = T(56, cfg.NumStep.ToString());
+            txtCount = T(56, cfg.NumCount.ToString());
+            txtPad = T(44, cfg.NumPad.ToString());
+            sldCount = new NeuSlider { Minimum = 1, Maximum = 200, Value = Math.Max(1, Math.Min(200, cfg.NumCount)) };
+            previewFlow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Width = 940, BackColor = Neu.Base, Margin = new Padding(4, 6, 4, 4) };
+            lblTotal = new Label { AutoSize = true, ForeColor = Neu.Amber, Font = Neu.FB, Margin = new Padding(6, 10, 4, 0) };
 
-            p.Controls.Add(Row(L("—— 在PM资源管理器中批量建文件夹（名字完全自定义）——")));
-            p.Controls.Add(Row(L("类型(可手输)"), cmbFolderType, L("名字"), txtFolderName, chkNumbered));
-            p.Controls.Add(Row(L("起始"), txtStart, L("增量"), txtStep, L("数量"), txtCount, L("编号位数(0=不补零)"), txtPad));
-            p.Controls.Add(Row(B("在PM中创建", (s, e) => BatchCreateFolders(), 140), lblPreview));
-            p.Controls.Add(Row(L("—— 其他PM操作 ——")));
-            p.Controls.Add(Row(B("保存PM项目", (s, e) => RunSimple("保存项目"), 130), B("PM另存到项目…", (s, e) => SaveAsToProject(), 150), B("导入模型…", (s, e) => ImportModel(), 120), B("读取刀路→程序单", (s, e) => ReadToolpaths(), 170)));
-            p.Controls.Add(Row(L("命令"), txtCmd, B("发送", (s, e) => SendConsole(), 80)));
-            p.Controls.Add(Row(txtLog));
+            card.Body.Controls.Add(Row(L("类型(可手输)"), cmbFolderType, L("名字"), txtFolderName, chkNumbered));
+            card.Body.Controls.Add(Row(L("起始"), Stepper(txtStart, -9999, 99999), L("增量"), Stepper(txtStep, -999, 9999), L("数量"), Stepper(txtCount, 1, 500), L("位数"), Stepper(txtPad, 0, 6)));
+            card.Body.Controls.Add(Row(L("数量滑杆"), sldCount, lblTotal));
+            card.Body.Controls.Add(Row(B("在 PM 中创建", (s, e) => BatchCreateFolders(), 150, "primary"), B("重置参数", (s, e) => ResetBatch(), 110), B("导出 .mac", (s, e) => ExportBatchMacro(), 120)));
+            card.Body.Controls.Add(Row(previewFlow));
 
             txtFolderName.TextChanged += (s, e) => UpdatePreview();
             txtStart.TextChanged += (s, e) => UpdatePreview();
             txtStep.TextChanged += (s, e) => UpdatePreview();
-            txtCount.TextChanged += (s, e) => UpdatePreview();
             txtPad.TextChanged += (s, e) => UpdatePreview();
             chkNumbered.CheckedChanged += (s, e) => UpdatePreview();
+            txtCount.TextChanged += (s, e) =>
+            {
+                if (!syncingCount) { syncingCount = true; int v; if (int.TryParse(txtCount.Text, out v)) sldCount.Value = Math.Max(1, Math.Min(200, v)); syncingCount = false; }
+                UpdatePreview();
+            };
+            sldCount.ValueChanged += (s, e) => { if (!syncingCount) { syncingCount = true; txtCount.Text = sldCount.Value.ToString(); syncingCount = false; } };
             UpdatePreview();
+
+            var card2 = Card(p, "其他 PM 操作");
+            card2.Body.Controls.Add(Row(B("保存PM项目", (s, e) => RunSimple("保存项目"), 130), B("PM另存到项目…", (s, e) => SaveAsToProject(), 160), B("导入模型…", (s, e) => ImportModel(), 120), B("读取刀路→程序单", (s, e) => ReadToolpaths(), 170)));
+            var card3 = Card(p, "宏命令台");
+            txtCmd = T(560, "print par terse '1+1'");
+            txtLog = T(940, "", true, 260); txtLog.ReadOnly = true;
+            card3.Body.Controls.Add(Row(L("命令"), txtCmd, B("发送", (s, e) => SendConsole(), 90, "primary")));
+            card3.Body.Controls.Add(Row(txtLog));
         }
 
         static List<string> BuildNames(string name, int start, int step, int count, int pad, bool numbered)
@@ -415,37 +812,63 @@ namespace PmAssistant
 
         void UpdatePreview()
         {
-            if (lblPreview == null) return;
+            if (previewFlow == null) return;
+            foreach (Control c in previewFlow.Controls) c.Dispose();
+            previewFlow.Controls.Clear();
             string name = txtFolderName.Text.Trim();
-            if (name == "") { lblPreview.Text = "预览: (先输入名字)"; return; }
+            if (name == "")
+            {
+                previewFlow.Controls.Add(new NeuChip("先输入名字…"));
+                lblTotal.Text = "";
+                return;
+            }
             int start, step, count, pad; ReadNumParams(out start, out step, out count, out pad);
             var names = BuildNames(name, start, step, count, pad, chkNumbered.Checked);
-            lblPreview.Text = "预览: " + string.Join(", ", names.Take(6)) + (names.Count > 6 ? " … 共" + names.Count + "个" : "");
+            foreach (var n in names.Take(10)) previewFlow.Controls.Add(new NeuChip(n));
+            if (names.Count > 10) previewFlow.Controls.Add(new NeuChip("+" + (names.Count - 10)));
+            lblTotal.Text = "共 " + names.Count + " 个";
+        }
+
+        List<string> BatchLines()
+        {
+            string type = cmbFolderType.Text.Trim();
+            string name = txtFolderName.Text.Trim();
+            int start, step, count, pad; ReadNumParams(out start, out step, out count, out pad);
+            var names = BuildNames(name, start, step, count, pad, chkNumbered.Checked);
+            var tpl = cfg.Macros["建文件夹"];
+            return names.Select(n => tpl.Replace("{TYPE}", type).Replace("{NAME}", n)).ToList();
         }
 
         void BatchCreateFolders()
         {
-            string type = cmbFolderType.Text.Trim();
-            string name = txtFolderName.Text.Trim();
-            if (type == "") { MessageBox.Show("请填写类型，如 NCProgram / Toolpath"); return; }
-            if (name == "") { MessageBox.Show("请先输入文件夹名字"); return; }
-            int start, step, count, pad; ReadNumParams(out start, out step, out count, out pad);
-            var names = BuildNames(name, start, step, count, pad, chkNumbered.Checked);
-            var tpl = cfg.Macros["建文件夹"];
-            var lines = names.Select(n => tpl.Replace("{TYPE}", type).Replace("{NAME}", n)).ToList();
+            if (cmbFolderType.Text.Trim() == "") { MessageBox.Show("请填写类型，如 NCProgram / Toolpath"); return; }
+            if (txtFolderName.Text.Trim() == "") { MessageBox.Show("请先输入文件夹名字"); return; }
+            var lines = BatchLines();
             try
             {
-                if (!pm.Connected)
-                {
-                    pm.RunMacro(string.Join("\r\n", lines), PendingDir); // 未对接→整批存成.mac并提示
-                    return;
-                }
+                if (!pm.Connected) { pm.RunMacro(string.Join("\r\n", lines), PendingDir); return; }
                 foreach (var line in lines) pm.RunMacro(line, PendingDir);
-                Log("已在PM[" + type + "]下创建 " + names.Count + " 个文件夹: " +
-                    string.Join(", ", names.Take(8)) + (names.Count > 8 ? " …" : ""));
+                Log("已在PM[" + cmbFolderType.Text.Trim() + "]下创建 " + lines.Count + " 个文件夹。");
+                SetStatus("已创建 " + lines.Count + " 个文件夹", Neu.Green);
                 SaveUiToCfg(); cfg.Save(cfgDir);
             }
             catch (Exception ex) { MessageBox.Show(ex.Message); }
+        }
+
+        void ResetBatch()
+        {
+            txtStart.Text = "1"; txtStep.Text = "1"; txtCount.Text = "10"; txtPad.Text = "0"; chkNumbered.Checked = true;
+        }
+
+        void ExportBatchMacro()
+        {
+            if (txtFolderName.Text.Trim() == "") { MessageBox.Show("请先输入文件夹名字"); return; }
+            using (var d = new SaveFileDialog { Filter = "PowerMill宏|*.mac", FileName = "batch_folders.mac" })
+            {
+                if (d.ShowDialog() != DialogResult.OK) return;
+                File.WriteAllLines(d.FileName, BatchLines(), Encoding.Default);
+                Log("宏已导出: " + d.FileName);
+            }
         }
 
         void RunSimple(string key)
@@ -496,7 +919,7 @@ namespace PmAssistant
                 Log("已发送读取刀路宏，等待结果…");
                 bool ok = false;
                 await Task.Run(() => { for (int i = 0; i < 30; i++) { if (File.Exists(outF)) { ok = true; break; } Thread.Sleep(500); } });
-                if (!ok) { MessageBox.Show("未收到刀路数据。请到[设置]检查\"读刀路\"宏模板是否与你的PowerMill版本语法一致。"); return; }
+                if (!ok) { MessageBox.Show("未收到刀路数据。请到[设置]检查\"读刀路\"宏模板。"); return; }
                 await Task.Delay(400);
                 int n = 0;
                 foreach (var line in File.ReadAllLines(outF, Encoding.Default))
@@ -515,18 +938,32 @@ namespace PmAssistant
         // ---------- ③ 刀具/程序单 ----------
         void BuildToolTab()
         {
-            FlowLayoutPanel p; NewTab("③ 刀具/程序单", out p);
+            FlowLayoutPanel p; NewTab("③ 程序单", out p);
+            var card = Card(p, "刀具表 / NC 程序单");
             grid = new DataGridView
             {
-                Width = 940, Height = 430, DataSource = rows, Margin = new Padding(3),
+                Width = 940, Height = 400, DataSource = rows, Margin = new Padding(4),
                 AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
-                SelectionMode = DataGridViewSelectionMode.FullRowSelect, AllowUserToAddRows = true
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect, AllowUserToAddRows = true,
+                BackgroundColor = Neu.Base, BorderStyle = BorderStyle.None,
+                RowHeadersVisible = false, EnableHeadersVisualStyles = false,
+                CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
+                GridColor = Color.FromArgb(205, 214, 228)
             };
-            cmbLib = new ComboBox { Width = 220, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(3) };
+            grid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(214, 221, 234);
+            grid.ColumnHeadersDefaultCellStyle.ForeColor = Neu.Ink;
+            grid.ColumnHeadersDefaultCellStyle.Font = Neu.FB;
+            grid.ColumnHeadersHeight = 36;
+            grid.DefaultCellStyle.BackColor = Neu.Base;
+            grid.DefaultCellStyle.ForeColor = Neu.Ink;
+            grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(60, Neu.Accent);
+            grid.DefaultCellStyle.SelectionForeColor = Neu.Ink;
+            grid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(222, 228, 239);
+            cmbLib = new NeuCombo(230); cmbLib.DropDownStyle = ComboBoxStyle.DropDownList;
             RefreshLib();
-            p.Controls.Add(Row(cmbLib, B("从刀具库添加", (s, e) => AddFromLib(), 130), B("删除选中行", (s, e) => DelRows(), 110), B("选中行存入刀具库", (s, e) => SaveToLib(), 150)));
-            p.Controls.Add(Row(B("导出程序单(HTML)", (s, e) => ExportSheet(false), 170), B("导出CSV", (s, e) => ExportSheet(true), 110), B("清空表格", (s, e) => rows.Clear(), 100)));
-            p.Controls.Add(Row(grid));
+            card.Body.Controls.Add(Row(cmbLib, B("从刀具库添加", (s, e) => AddFromLib(), 140), B("删除选中行", (s, e) => DelRows(), 120, "danger"), B("选中行存入刀具库", (s, e) => SaveToLib(), 160)));
+            card.Body.Controls.Add(Row(B("导出程序单(HTML)", (s, e) => ExportSheet(false), 180, "primary"), B("导出CSV", (s, e) => ExportSheet(true), 110), B("清空表格", (s, e) => rows.Clear(), 110)));
+            card.Body.Controls.Add(Row(grid));
         }
 
         void AddFromLib()
@@ -566,7 +1003,7 @@ namespace PmAssistant
                 {
                     file = Path.Combine(dir, "程序单_" + stamp + ".html");
                     var sb = new StringBuilder();
-                    sb.Append("<html><head><meta charset='utf-8'><style>body{font-family:'Microsoft YaHei'}table{border-collapse:collapse}td,th{border:1px solid #888;padding:6px 10px}th{background:#eee}</style></head><body>");
+                    sb.Append("<html><head><meta charset='utf-8'><style>body{font-family:'Microsoft YaHei';background:#e4e9f2;color:#33415c}table{border-collapse:collapse}td,th{border:1px solid #b8c4d6;padding:6px 10px}th{background:#d6ddeA}</style></head><body>");
                     sb.Append("<h2>NC程序单</h2><p>项目: " + Path.GetFileName(currentProject) + " | 客户: " + txtCustomer.Text + " | 日期: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm") + "</p>");
                     sb.Append("<table><tr><th>序号</th><th>刀具</th><th>直径</th><th>R角</th><th>刃长</th><th>转速S</th><th>进给F</th><th>余量</th><th>备注</th></tr>");
                     int i = 1;
@@ -584,23 +1021,27 @@ namespace PmAssistant
         // ---------- ④ 计算/工具 ----------
         void BuildCalcTab()
         {
-            FlowLayoutPanel p; NewTab("④ 计算/工具", out p);
+            FlowLayoutPanel p; NewTab("④ 计算", out p);
+            var card = Card(p, "转速 / 进给计算");
             txtVc = T(70, "200"); txtD = T(70, "10"); txtZ = T(50, "3"); txtFz = T(70, "0.08");
             txtN = T(90); txtN.ReadOnly = true; txtF = T(90); txtF.ReadOnly = true;
-            txtNotes = T(600, "", true, 150);
-            var cmbMat = new ComboBox { Width = 180, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(3) };
+            var cmbMat = new NeuCombo(190); cmbMat.DropDownStyle = ComboBoxStyle.DropDownList;
             var mats = new Dictionary<string, double[]> {
                 { "铝合金(参考)", new double[]{300, 0.12} }, { "45钢(参考)", new double[]{120, 0.06} },
                 { "不锈钢(参考)", new double[]{80, 0.05} }, { "铸铁(参考)", new double[]{100, 0.08} }, { "铜(参考)", new double[]{200, 0.10} }
             };
             foreach (var k in mats.Keys) cmbMat.Items.Add(k);
             cmbMat.SelectedIndex = 0;
-            p.Controls.Add(Row(L("线速度Vc(m/min)"), txtVc, L("直径D(mm)"), txtD, L("齿数z"), txtZ, L("每齿进给fz"), txtFz));
-            p.Controls.Add(Row(B("计算转速/进给", (s, e) => Calc(), 140), L("转速n"), txtN, L("进给F"), txtF));
-            p.Controls.Add(Row(L("材料参考(硬质合金,需按实际调整)"), cmbMat, B("套用参考值", (s, e) => { var v = mats[(string)cmbMat.SelectedItem]; txtVc.Text = v[0].ToString(); txtFz.Text = v[1].ToString(); Calc(); }, 110)));
-            p.Controls.Add(Row(B("屏幕截图→06_截图", (s, e) => Screenshot(), 170), B("打开NC目录", (s, e) => OpenSub("03_NC程序"), 130), B("打开图档目录", (s, e) => OpenSub("01_原始图档"), 130), B("打开程序单目录", (s, e) => OpenSub("04_程序单"), 140)));
-            p.Controls.Add(Row(L("工艺备注(存入项目02_工艺文件)"), B("保存备注", (s, e) => SaveNotes(), 100)));
-            p.Controls.Add(Row(txtNotes));
+            card.Body.Controls.Add(Row(L("线速度Vc(m/min)"), txtVc, L("直径D(mm)"), txtD, L("齿数z"), txtZ, L("每齿进给fz"), txtFz));
+            card.Body.Controls.Add(Row(B("计算", (s, e) => Calc(), 100, "primary"), L("转速n"), txtN, L("进给F"), txtF));
+            card.Body.Controls.Add(Row(L("材料参考(需按实际调整)"), cmbMat, B("套用参考值", (s, e) => { var v = mats[(string)cmbMat.SelectedItem]; txtVc.Text = v[0].ToString(); txtFz.Text = v[1].ToString(); Calc(); }, 120)));
+
+            var card2 = Card(p, "现场工具");
+            card2.Body.Controls.Add(Row(B("屏幕截图→06_截图", (s, e) => Screenshot(), 180), B("打开NC目录", (s, e) => OpenSub("03_NC程序"), 130), B("打开图档目录", (s, e) => OpenSub("01_原始图档"), 140), B("打开程序单目录", (s, e) => OpenSub("04_程序单"), 150)));
+            var card3 = Card(p, "工艺备注");
+            txtNotes = T(640, "", true, 150);
+            card3.Body.Controls.Add(Row(B("保存备注", (s, e) => SaveNotes(), 120, "primary")));
+            card3.Body.Controls.Add(Row(txtNotes));
         }
 
         void Calc()
@@ -628,7 +1069,7 @@ namespace PmAssistant
                 {
                     g.CopyFromScreen(b.X, b.Y, 0, 0, b.Size);
                     string f = Path.Combine(dir, "截图_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png");
-                    bmp.Save(f, System.Drawing.Imaging.ImageFormat.Png);
+                    bmp.Save(f, ImageFormat.Png);
                     Log("截图已保存: " + f);
                 }
                 WindowState = FormWindowState.Normal;
@@ -648,20 +1089,22 @@ namespace PmAssistant
         // ---------- ⑤ 设置/诊断 ----------
         void BuildSettingsTab()
         {
-            FlowLayoutPanel p; NewTab("⑤ 设置/诊断", out p);
+            FlowLayoutPanel p; NewTab("⑤ 设置", out p);
+            var card = Card(p, "连接");
             txtExe = T(480, cfg.PmExe);
-            chkAutoStart = new CheckBox { Text = "启动助手时自动打开PM并对接", AutoSize = true, Checked = cfg.AutoStart, Margin = new Padding(3, 8, 3, 3) };
-            cmbTemplate = new ComboBox { Width = 200, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(3) };
-            txtMacro = T(940, "", true, 240);
+            chkAutoStart = new NeuCheck("启动助手时自动打开PM并对接") { Checked = cfg.AutoStart };
+            card.Body.Controls.Add(Row(L("PowerMill路径"), txtExe, B("浏览…", (s, e) => BrowseExe(), 90), B("自动检测", (s, e) => Detect(), 110)));
+            card.Body.Controls.Add(Row(chkAutoStart));
+            card.Body.Controls.Add(Row(B("对接诊断", (s, e) => Diagnostics(), 120, "primary"), B("打开配置目录", (s, e) => OpenDir(cfgDir), 140), B("保存设置", (s, e) => { SaveUiToCfg(); cfg.Save(cfgDir); MessageBox.Show("已保存"); }, 110)));
+            var card2 = Card(p, "宏命令模板（{TYPE}/{NAME} 等为占位符）");
+            cmbTemplate = new NeuCombo(210); cmbTemplate.DropDownStyle = ComboBoxStyle.DropDownList;
+            txtMacro = T(940, "", true, 220);
             txtDiag = T(940, "", true, 150); txtDiag.ReadOnly = true;
             foreach (var k in cfg.Macros.Keys) cmbTemplate.Items.Add(k);
             cmbTemplate.SelectedIndexChanged += (s, e) => { var k = cmbTemplate.SelectedItem as string; if (k != null) txtMacro.Text = cfg.Macros[k]; };
-            p.Controls.Add(Row(L("PowerMill程序路径"), txtExe, B("浏览…", (s, e) => BrowseExe(), 80), B("自动检测", (s, e) => Detect(), 100)));
-            p.Controls.Add(Row(chkAutoStart));
-            p.Controls.Add(Row(B("对接诊断", (s, e) => Diagnostics(), 120), B("打开配置目录", (s, e) => OpenDir(cfgDir), 140), B("保存设置", (s, e) => { SaveUiToCfg(); cfg.Save(cfgDir); MessageBox.Show("已保存"); }, 110)));
-            p.Controls.Add(Row(L("宏命令模板({TYPE}/{NAME}等为占位符)"), cmbTemplate, B("保存此模板", (s, e) => SaveTpl(), 120)));
-            p.Controls.Add(Row(txtMacro));
-            p.Controls.Add(Row(txtDiag));
+            card2.Body.Controls.Add(Row(cmbTemplate, B("保存此模板", (s, e) => SaveTpl(), 130)));
+            card2.Body.Controls.Add(Row(txtMacro));
+            card2.Body.Controls.Add(Row(txtDiag));
             if (cmbTemplate.Items.Count > 0) cmbTemplate.SelectedIndex = 0;
         }
 
@@ -720,25 +1163,24 @@ namespace PmAssistant
             });
             sb.AppendLine("把以上输出发给开发者即可校准对接。");
             txtDiag.Text = sb.ToString();
-            if (pm.Connected) SetStatus("已对接 PowerMill ✔ (" + pm.ProgIdUsed + ")", Color.Green);
+            if (pm.Connected) SetStatus("已对接 PowerMill ✔ (" + pm.ProgIdUsed + ")", Neu.Green);
         }
 
-        // ---------- 启动并对接（不再自动乱建任何文件夹） ----------
         async void StartAndConnect()
         {
             if (connecting) return; connecting = true;
             try
             {
-                SetStatus("正在查找PowerMill…", Color.DarkOrange);
+                SetStatus("正在查找PowerMill…", Neu.Amber);
                 string exe = PmFinder.Find(cfg.PmExe);
                 if (exe != null) { cfg.PmExe = exe; txtExe.Text = exe; }
                 if (PmBridge.PmProcesses().Count == 0)
                 {
-                    if (exe == null) { SetStatus("未找到PowerMill，请到[设置]指定路径", Color.Red); return; }
+                    if (exe == null) { SetStatus("未找到PowerMill，请到[设置]指定路径", Neu.Red); return; }
                     Process.Start(exe);
-                    SetStatus("已启动PowerMill，等待其加载…", Color.DarkOrange);
+                    SetStatus("已启动PowerMill，等待其加载…", Neu.Amber);
                 }
-                else SetStatus("检测到PowerMill已在运行，正在对接…", Color.DarkOrange);
+                else SetStatus("检测到PowerMill已在运行，正在对接…", Neu.Amber);
                 string err = "";
                 await Task.Run(() =>
                 {
@@ -752,12 +1194,12 @@ namespace PmAssistant
                 });
                 if (pm.Connected)
                 {
-                    SetStatus("已对接 PowerMill ✔ (" + pm.ProgIdUsed + ")", Color.Green);
+                    SetStatus("已对接 PowerMill ✔ (" + pm.ProgIdUsed + ")", Neu.Green);
                     Log("对接成功。建文件夹请到②页输入名字后点[在PM中创建]。");
                 }
-                else { SetStatus("对接失败：请到[设置]运行对接诊断", Color.Red); Log("对接失败: " + err); }
+                else { SetStatus("对接失败：请到[设置]运行对接诊断", Neu.Red); Log("对接失败: " + err); }
             }
-            catch (Exception ex) { SetStatus("启动异常: " + ex.Message, Color.Red); }
+            catch (Exception ex) { SetStatus("启动异常: " + ex.Message, Neu.Red); }
             finally { connecting = false; }
         }
     }
