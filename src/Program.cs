@@ -91,10 +91,13 @@ namespace PmAssistant
             }
         }
 
-        public static void Db(Control c)
+                public static void Db(Control c)
         {
-            c.SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
-                       ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            var m = typeof(Control).GetMethod("SetStyle",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            m.Invoke(c, new object[] {
+                ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true });
         }
     }
 
