@@ -360,11 +360,11 @@ namespace PmAssistant
     {
         public class TabCollection
         {
-            NeuTabs o; List<TabPage> list = new List<TabPage>();
+            NeuTabs o; List<Panel> list = new List<Panel>();
             public TabCollection(NeuTabs owner) { o = owner; }
-            public void Add(TabPage p) { list.Add(p); o.Register(p); }
+            public void Add(Panel p) { list.Add(p); o.Register(p); }
             public int Count { get { return list.Count; } }
-            public TabPage this[int i] { get { return list[i]; } }
+            public Panel this[int i] { get { return list[i]; } }
         }
         public TabCollection TabPages;
         Panel content = new Panel();
@@ -377,7 +377,7 @@ namespace PmAssistant
             content.Dock = DockStyle.Fill; content.BackColor = Neu.Base;
             Controls.Add(content);
         }
-        public void Register(TabPage p)
+        public void Register(Panel p)
         {
             p.Dock = DockStyle.Fill; p.BackColor = Neu.Base; p.Visible = false;
             content.Controls.Add(p);
@@ -658,8 +658,8 @@ namespace PmAssistant
         { var f = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), BackColor = Neu.Base }; f.Controls.AddRange(cs); return f; }
         static FlowLayoutPanel Page()
         { return new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(14, 12, 14, 12), BackColor = Neu.Base }; }
-        TabPage NewTab(string title, out FlowLayoutPanel p)
-        { p = Page(); var t = new TabPage(title); t.Controls.Add(p); tabs.TabPages.Add(t); return t; }
+        Panel NewTab(string title, out FlowLayoutPanel p)
+        { p = Page(); var t = new Panel { Text = title }; t.Controls.Add(p); tabs.TabPages.Add(t); return t; }
         NeuCard Card(FlowLayoutPanel page, string title)
         { var c = new NeuCard(title, 990); page.Controls.Add(c); return c; }
         Control Stepper(NeuText box, int min, int max)
