@@ -21,11 +21,11 @@ namespace PmAssistant
     static class Program
     {
         [STAThread]
-        static void Main()
+        static void Main(string[] args)
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainForm());
+            Application.Run(new MainForm(args.Length > 0 ? args[0] : ""));
         }
     }
 
@@ -578,7 +578,7 @@ namespace PmAssistant
     public class MainForm : Form
     {
         Config cfg; PmBridge pm = new PmBridge();
-        string cfgDir, currentProject = ""; bool connecting = false, syncingCount = false;
+        string cfgDir, currentProject = ""; bool connecting = false, syncingCount = false; string openArg = "";
         NeuStatus status; Label lblProject, lblTotal;
         NeuText txtCustomer, txtName, txtRoot, txtSubs, txtCmd, txtLog,
                 txtVc, txtD, txtZ, txtFz, txtN, txtF, txtNotes, txtExe, txtMacro, txtDiag,
@@ -591,10 +591,12 @@ namespace PmAssistant
         NeuTabs tabs;
         string PendingDir { get { return Path.Combine(cfgDir, "pending_macros"); } }
 
-        public MainForm()
+        public MainForm(string arg)
         {
+            openArg = arg;
             cfgDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PmAssistant");
             cfg = Config.Load(cfgDir);
+            if (!cfg.Macros.ContainsKey("打开项目")) cfg.Macros["打开项目"] = "PROJECT OPEN \"{DIR}\"";
             Text = "PM 加工助手 · 新拟物化控制台";
             Font = Neu.F; BackColor = Neu.Base;
             Size = new Size(1080, 840); MinimumSize = new Size(960, 660);
@@ -616,7 +618,7 @@ namespace PmAssistant
             BuildProjectTab(); BuildPmTab(); BuildToolTab(); BuildCalcTab(); BuildSettingsTab();
             Controls.Add(tabs); Controls.Add(top);
             FormClosing += (s, e) => { SaveUiToCfg(); cfg.Save(cfgDir); };
-            Shown += (s, e) => { if (cfg.AutoToday) CreateProject(true); if (cfg.AutoStart) StartAndConnect(); };
+            Shown += (s, e) => { if (cfg.AutoToday) CreateProject(true); if (cfg.AutoStart || openArg != "") StartAndConnect(); };
         }
 
         static NeuButton B(string text, EventHandler onClick, int w = 130, string kind = "")
@@ -1092,6 +1094,52 @@ namespace PmAssistant
             File.WriteAllText(Path.Combine(dir, "工艺备注.txt"), txtNotes.Text, Encoding.UTF8);
             Log("工艺备注已保存。");
         }
+        void OpenProjectFile(string file)
+        {
+            try
+            {
+                if (!File.Exists(file) && !Directory.Exists(file)) { Log("双击的文件不存在: " + file); return; }
+                string dir = Directory.Exists(file) ? file : Path.GetDirectoryName(file);
+                var tpl = cfg.Macros.ContainsKey("打开项目") ? cfg.Macros["打开项目"] : "PROJECT OPEN \"{DIR}\"";
+                pm.RunMacro(tpl.Replace("{DIR}", dir).Replace("{FILE}", file), PendingDir);
+                Log("已发送打开项目: " + dir);
+                SetStatus("已打开项目: " + Path.GetFileName(dir), Neu.Teal);
+            }
+            catch (Exception ex) { MessageBox.Show(ex.Message); }
+        }
+
+        void RegisterAssoc(string ext)
+        {
+            try
+            {
+                ext = ext.Trim().ToLowerInvariant();
+                if (!ext.StartsWith(".")) ext = "." + ext;
+                string exe = Application.ExecutablePath;
+                string prog = "PmAssistant.Project";
+                using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + ext)) k.SetValue("", prog);
+                using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + prog)) k.SetValue("", "PowerMill 项目 (PM助手双击打开)");
+                using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + prog + @"\DefaultIcon")) k.SetValue("", exe + ",0");
+                using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + prog + @"\shell\open\command")) k.SetValue("", "\"" + exe + "\" \"%1\"");
+                Log("已注册双击打开关联: " + ext);
+                MessageBox.Show("已关联 " + ext + "\n现在双击该类型文件会启动PM助手并联动打开PowerMill。");
+            }
+            catch (Exception ex) { MessageBox.Show("注册失败: " + ex.Message); }
+        }
+
+        void UnregisterAssoc(string ext)
+        {
+            try
+            {
+                ext = ext.Trim().ToLowerInvariant();
+                if (!ext.StartsWith(".")) ext = "." + ext;
+                using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Classes\" + ext, true))
+                { if (k != null && Convert.ToString(k.GetValue("")) == "PmAssistant.Project") k.SetValue("", ""); }
+                Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\PmAssistant.Project", false);
+                Log("已解除关联: " + ext);
+                MessageBox.Show("已解除关联。");
+            }
+            catch (Exception ex) { MessageBox.Show("解除失败: " + ex.Message); }
+        }
 
         // ---------- ⑤ 设置/诊断 ----------
         void BuildSettingsTab()
@@ -1114,7 +1162,13 @@ namespace PmAssistant
             card2.Body.Controls.Add(Row(txtDiag));
             if (cmbTemplate.Items.Count > 0) cmbTemplate.SelectedIndex = 0;
         }
-
+            var card3 = Card(p, "双击打开关联（文件→PM助手→联动PowerMill）");
+            var txtExt = T(120, ".prj");
+            card3.Body.Controls.Add(Row(L("扩展名"), txtExt,
+                B("选择样例文件并关联", (s, e) => { using (var d = new OpenFileDialog { Filter = "所有文件|*.*" }) { if (d.ShowDialog() == DialogResult.OK) { txtExt.Text = Path.GetExtension(d.FileName); RegisterAssoc(txtExt.Text); } } }, 180, "primary"),
+                B("注册此扩展名", (s, e) => RegisterAssoc(txtExt.Text), 140),
+                B("解除关联", (s, e) => UnregisterAssoc(txtExt.Text), 120, "danger")));
+            card3.Body.Controls.Add(Row(L("选择你平时在PM里打开的那个项目文件，助手记住扩展名并关联；之后双击即联动启动。")));
         void BrowseExe()
         {
             using (var d = new OpenFileDialog { Filter = "pmill.exe|pmill.exe|可执行文件|*.exe" })
@@ -1203,6 +1257,7 @@ namespace PmAssistant
                 {
                     SetStatus("已对接 PowerMill ✔ (" + pm.ProgIdUsed + ")", Neu.Green);
                     Log("对接成功。建文件夹请到②页输入名字后点[在PM中创建]。");
+                    if (openArg != "") { var f = openArg; openArg = ""; OpenProjectFile(f); }
                 }
                 else { SetStatus("对接失败：请到[设置]运行对接诊断", Neu.Red); Log("对接失败: " + err); }
             }
