@@ -37,11 +37,11 @@ namespace PmAssistant
         public static readonly Color Dark = Color.FromArgb(163, 177, 198);
         public static readonly Color Ink = Color.FromArgb(51, 65, 92);
         public static readonly Color Muted = Color.FromArgb(124, 139, 163);
-        public static readonly Color Accent = Color.FromArgb(47, 107, 255);   // 主轴电蓝
-        public static readonly Color Amber = Color.FromArgb(245, 158, 11);    // 切削琥珀
-        public static readonly Color Green = Color.FromArgb(34, 160, 107);    // 冷却液绿
-        public static readonly Color Red = Color.FromArgb(229, 72, 77);       // 报警红
-        public static readonly Color Teal = Color.FromArgb(14, 165, 165);     // 刀路青
+        public static readonly Color Accent = Color.FromArgb(47, 107, 255);
+        public static readonly Color Amber = Color.FromArgb(245, 158, 11);
+        public static readonly Color Green = Color.FromArgb(34, 160, 107);
+        public static readonly Color Red = Color.FromArgb(229, 72, 77);
+        public static readonly Color Teal = Color.FromArgb(14, 165, 165);
         public static readonly Font F = new Font("Microsoft YaHei UI", 9F);
         public static readonly Font FB = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
         public static readonly Font FS = new Font("Microsoft YaHei UI", 8.5F);
@@ -91,7 +91,7 @@ namespace PmAssistant
             }
         }
 
-                public static void Db(Control c)
+        public static void Db(Control c)
         {
             var m = typeof(Control).GetMethod("SetStyle",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
@@ -137,7 +137,11 @@ namespace PmAssistant
     {
         bool ck;
         public event EventHandler CheckedChanged;
-        public bool Checked { get { return ck; } set { if (ck != value) { ck = value; Invalidate(); if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty); } } }
+        public bool Checked
+        {
+            get { return ck; }
+            set { if (ck != value) { ck = value; Invalidate(); if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty); } }
+        }
         public NeuCheck(string text)
         {
             Text = text; Neu.Db(this); Font = Neu.F; Cursor = Cursors.Hand; Margin = new Padding(4, 6, 4, 4);
@@ -226,7 +230,7 @@ namespace PmAssistant
         public int SelectedIndex { get { return Inner.SelectedIndex; } set { Inner.SelectedIndex = value; } }
         public override string Text { get { return Inner.Text; } set { Inner.Text = value; } }
         public ComboBoxStyle DropDownStyle { get { return Inner.DropDownStyle; } set { Inner.DropDownStyle = value; } }
-        public new event EventHandler SelectedIndexChanged { add { Inner.SelectedIndexChanged += value; } remove { Inner.SelectedIndexChanged -= value; } }
+        public event EventHandler SelectedIndexChanged { add { Inner.SelectedIndexChanged += value; } remove { Inner.SelectedIndexChanged -= value; } }
         public new event EventHandler TextChanged { add { Inner.TextChanged += value; } remove { Inner.TextChanged -= value; } }
     }
 
@@ -236,7 +240,11 @@ namespace PmAssistant
         public event EventHandler ValueChanged;
         public int Minimum { get { return min; } set { min = value; Invalidate(); } }
         public int Maximum { get { return max; } set { max = value; Invalidate(); } }
-        public int Value { get { return val; } set { int v = Math.Max(min, Math.Min(max, value)); if (v != val) { val = v; Invalidate(); if (ValueChanged != null) ValueChanged(this, EventArgs.Empty); } } }
+        public int Value
+        {
+            get { return val; }
+            set { int v = Math.Max(min, Math.Min(max, value)); if (v != val) { val = v; Invalidate(); if (ValueChanged != null) ValueChanged(this, EventArgs.Empty); } }
+        }
         public NeuSlider() { Neu.Db(this); Size = new Size(260, 30); Cursor = Cursors.Hand; Margin = new Padding(4, 6, 4, 4); }
         int KnobX() { return 10 + (int)((Width - 20) * (val - min) / (float)Math.Max(1, max - min)); }
         void FromMouse(int x) { Value = min + (int)Math.Round((Math.Max(10, Math.Min(Width - 10, x)) - 10) / (float)(Width - 20) * (max - min)); }
@@ -398,7 +406,7 @@ namespace PmAssistant
         }
     }
 
-    // ================= 数据与对接（保持不变） =================
+    // ================= 数据与对接 =================
     public class ToolItem
     {
         public string 刀具 { get; set; }
@@ -450,6 +458,7 @@ namespace PmAssistant
                 { "另存项目", "PROJECT SAVE AS \"{PATH}\"" },
                 { "导入模型", "IMPORT MODEL \"{FILE}\"" },
                 { "建文件夹", "CREATE FOLDER \"{TYPE}\" \"{NAME}\"" },
+                { "打开项目", "PROJECT OPEN \"{DIR}\"" },
                 { "读刀路", "FILE OPEN \"{OUT}\" FOR WRITE AS out\r\nFOREACH $tp IN folder('Toolpath') {\r\nFILE WRITE $tp.Name TO out\r\n}\r\nFILE CLOSE out" }
             };
             FolderType = "NCProgram"; FolderName = "";
@@ -844,7 +853,7 @@ namespace PmAssistant
             string name = txtFolderName.Text.Trim();
             int start, step, count, pad; ReadNumParams(out start, out step, out count, out pad);
             var names = BuildNames(name, start, step, count, pad, chkNumbered.Checked);
-            var tpl = cfg.Macros["建文件夹"];
+            var tpl = cfg.Macros.ContainsKey("建文件夹") ? cfg.Macros["建文件夹"] : "CREATE FOLDER \"{TYPE}\" \"{NAME}\"";
             return names.Select(n => tpl.Replace("{TYPE}", type).Replace("{NAME}", n)).ToList();
         }
 
@@ -1012,7 +1021,7 @@ namespace PmAssistant
                 {
                     file = Path.Combine(dir, "程序单_" + stamp + ".html");
                     var sb = new StringBuilder();
-                    sb.Append("<html><head><meta charset='utf-8'><style>body{font-family:'Microsoft YaHei';background:#e4e9f2;color:#33415c}table{border-collapse:collapse}td,th{border:1px solid #b8c4d6;padding:6px 10px}th{background:#d6ddeA}</style></head><body>");
+                    sb.Append("<html><head><meta charset='utf-8'><style>body{font-family:'Microsoft YaHei';background:#e4e9f2;color:#33415c}table{border-collapse:collapse}td,th{border:1px solid #b8c4d6;padding:6px 10px}th{background:#d6ddea}</style></head><body>");
                     sb.Append("<h2>NC程序单</h2><p>项目: " + Path.GetFileName(currentProject) + " | 客户: " + txtCustomer.Text + " | 日期: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm") + "</p>");
                     sb.Append("<table><tr><th>序号</th><th>刀具</th><th>直径</th><th>R角</th><th>刃长</th><th>转速S</th><th>进给F</th><th>余量</th><th>备注</th></tr>");
                     int i = 1;
@@ -1094,6 +1103,8 @@ namespace PmAssistant
             File.WriteAllText(Path.Combine(dir, "工艺备注.txt"), txtNotes.Text, Encoding.UTF8);
             Log("工艺备注已保存。");
         }
+
+        // ---------- 双击打开 + 文件关联 ----------
         void OpenProjectFile(string file)
         {
             try
@@ -1108,11 +1119,24 @@ namespace PmAssistant
             catch (Exception ex) { MessageBox.Show(ex.Message); }
         }
 
+        void PickAssoc(NeuText txtExt)
+        {
+            using (var d = new OpenFileDialog { Filter = "所有文件|*.*" })
+            {
+                if (d.ShowDialog() == DialogResult.OK)
+                {
+                    txtExt.Text = Path.GetExtension(d.FileName);
+                    RegisterAssoc(txtExt.Text);
+                }
+            }
+        }
+
         void RegisterAssoc(string ext)
         {
             try
             {
                 ext = ext.Trim().ToLowerInvariant();
+                if (ext == "") { MessageBox.Show("请先填写扩展名"); return; }
                 if (!ext.StartsWith(".")) ext = "." + ext;
                 string exe = Application.ExecutablePath;
                 string prog = "PmAssistant.Project";
@@ -1151,7 +1175,7 @@ namespace PmAssistant
             card.Body.Controls.Add(Row(L("PowerMill路径"), txtExe, B("浏览…", (s, e) => BrowseExe(), 90), B("自动检测", (s, e) => Detect(), 110)));
             card.Body.Controls.Add(Row(chkAutoStart));
             card.Body.Controls.Add(Row(B("对接诊断", (s, e) => Diagnostics(), 120, "primary"), B("打开配置目录", (s, e) => OpenDir(cfgDir), 140), B("保存设置", (s, e) => { SaveUiToCfg(); cfg.Save(cfgDir); MessageBox.Show("已保存"); }, 110)));
-            var card2 = Card(p, "宏命令模板（{TYPE}/{NAME} 等为占位符）");
+            var card2 = Card(p, "宏命令模板（{TYPE}/{NAME}/{DIR} 等为占位符）");
             cmbTemplate = new NeuCombo(210); cmbTemplate.DropDownStyle = ComboBoxStyle.DropDownList;
             txtMacro = T(940, "", true, 220);
             txtDiag = T(940, "", true, 150); txtDiag.ReadOnly = true;
@@ -1161,14 +1185,19 @@ namespace PmAssistant
             card2.Body.Controls.Add(Row(txtMacro));
             card2.Body.Controls.Add(Row(txtDiag));
             if (cmbTemplate.Items.Count > 0) cmbTemplate.SelectedIndex = 0;
-        }
-            var card3 = Card(p, "双击打开关联（文件→PM助手→联动PowerMill）");
+
+            var card3 = Card(p, "双击打开关联");
             var txtExt = T(120, ".prj");
-            card3.Body.Controls.Add(Row(L("扩展名"), txtExt,
-                B("选择样例文件并关联", (s, e) => { using (var d = new OpenFileDialog { Filter = "所有文件|*.*" }) { if (d.ShowDialog() == DialogResult.OK) { txtExt.Text = Path.GetExtension(d.FileName); RegisterAssoc(txtExt.Text); } } }, 180, "primary"),
-                B("注册此扩展名", (s, e) => RegisterAssoc(txtExt.Text), 140),
-                B("解除关联", (s, e) => UnregisterAssoc(txtExt.Text), 120, "danger")));
-            card3.Body.Controls.Add(Row(L("选择你平时在PM里打开的那个项目文件，助手记住扩展名并关联；之后双击即联动启动。")));
+            var btnPick = B("选择样例文件并关联", null, 180, "primary");
+            btnPick.Click += (s, e) => PickAssoc(txtExt);
+            var btnReg = B("注册此扩展名", null, 140);
+            btnReg.Click += (s, e) => RegisterAssoc(txtExt.Text);
+            var btnUn = B("解除关联", null, 120, "danger");
+            btnUn.Click += (s, e) => UnregisterAssoc(txtExt.Text);
+            card3.Body.Controls.Add(Row(L("扩展名"), txtExt, btnPick, btnReg, btnUn));
+            card3.Body.Controls.Add(Row(L("选择你平时在PM里打开的项目文件，关联后双击即联动启动。")));
+        }
+
         void BrowseExe()
         {
             using (var d = new OpenFileDialog { Filter = "pmill.exe|pmill.exe|可执行文件|*.exe" })
