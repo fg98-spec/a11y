@@ -696,6 +696,12 @@ namespace PmAssistant
         NeuTabs tabs;
         string PendingDir { get { return Path.Combine(cfgDir, "pending_macros"); } }
 
+        static readonly string[] ProjectProbes = {
+            "print par terse 'project_pathname(0)'",
+            "print par terse 'project_pathname()'",
+            "print par terse 'dirname(project_pathname(0))'"
+        };
+
         public MainForm(string arg)
         {
             openArg = arg;
@@ -716,6 +722,7 @@ namespace PmAssistant
             head.Controls.Add(status);
             head.Controls.Add(B("启动并对接", (s, e) => StartAndConnect(), 140, "primary"));
             head.Controls.Add(B("重新对接", (s, e) => { pm.Disconnect(); StartAndConnect(); }, 110));
+            head.Controls.Add(B("同步PM项目", (s, e) => SyncPmProject(), 120));
             top.Controls.Add(head);
             top.Controls.Add(Row(lblProject));
 
@@ -757,12 +764,69 @@ namespace PmAssistant
             try { File.AppendAllText(Path.Combine(cfgDir, "log.txt"), line, Encoding.UTF8); } catch { }
         }
         void OpenDir(string p) { if (Directory.Exists(p)) Process.Start("explorer.exe", p); else MessageBox.Show("目录不存在: " + p); }
+
+        string ProbeProjectPath()
+        {
+            foreach (var cmd in ProjectProbes)
+            {
+                try
+                {
+                    string r = pm.Exec(cmd);
+                    if (string.IsNullOrEmpty(r)) continue;
+                    var lines = r.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (lines.Length == 0) continue;
+                    string p = lines[0].Trim().Trim('"');
+                    if (p.IndexOfAny(new[] { '\\', '/' }) < 0) continue;
+                    if (Directory.Exists(p)) return p;
+                    if (File.Exists(p)) { var d2 = Path.GetDirectoryName(p); if (Directory.Exists(d2)) return d2; }
+                }
+                catch { }
+            }
+            return "";
+        }
+
+        void ApplyProject(string f)
+        {
+            SetProject(f);
+            cfg.Recent.Remove(f); cfg.Recent.Insert(0, f);
+            if (cfg.Recent.Count > 15) cfg.Recent.RemoveRange(15, cfg.Recent.Count - 15);
+            cfg.Save(cfgDir); RefreshRecent();
+            SetStatus("当前项目: " + Path.GetFileName(f), Neu.Teal);
+            Log("当前项目: " + f);
+        }
+
+        void SyncPmProject()
+        {
+            if (!pm.Connected) { MessageBox.Show("尚未对接PowerMill"); return; }
+            string f = ProbeProjectPath();
+            if (f == "") { SetStatus("未读到PM项目路径，可手动指定", Neu.Amber); Log("同步PM项目失败：探针无有效路径"); return; }
+            ApplyProject(f);
+        }
+
+        void ManualProject()
+        {
+            using (var d = new FolderBrowserDialog())
+            {
+                if (d.ShowDialog() == DialogResult.OK)
+                {
+                    ApplyProject(d.SelectedPath);
+                    Log("手动指定当前项目: " + d.SelectedPath);
+                }
+            }
+        }
+
         bool RequireProject()
         {
-            if (currentProject == "" || !Directory.Exists(currentProject))
-            { MessageBox.Show("请先在[项目]页创建或选择项目。"); return false; }
-            return true;
+            if (currentProject != "" && Directory.Exists(currentProject)) return true;
+            if (pm.Connected)
+            {
+                string f = ProbeProjectPath();
+                if (f != "") { ApplyProject(f); return true; }
+            }
+            ManualProject();
+            return currentProject != "" && Directory.Exists(currentProject);
         }
+
         void SetProject(string path)
         {
             currentProject = path; lblProject.Text = "当前项目: " + path;
@@ -806,6 +870,7 @@ namespace PmAssistant
             card.Body.Controls.Add(Row(L("客户"), txtCustomer, L("项目名"), txtName));
             card.Body.Controls.Add(Row(L("根目录"), txtRoot, B("浏览…", (s, e) => { using (var d = new FolderBrowserDialog()) { if (d.ShowDialog() == DialogResult.OK) txtRoot.Text = d.SelectedPath; } }, 90)));
             card.Body.Controls.Add(Row(B("创建项目文件夹", (s, e) => CreateProject(false), 160, "primary"), B("打开项目文件夹", (s, e) => OpenDir(currentProject), 150), B("备份项目(ZIP)", (s, e) => BackupProject(), 140)));
+            card.Body.Controls.Add(Row(B("同步PM当前项目", (s, e) => SyncPmProject(), 160), B("手动指定项目…", (s, e) => ManualProject(), 150)));
             card.Body.Controls.Add(Row(chkAutoToday));
             card.Body.Controls.Add(Row(L("最近项目"), cmbRecent));
             var card2 = Card(p, "子文件夹模板（每行一个）");
@@ -1210,7 +1275,7 @@ namespace PmAssistant
                 var tpl = cfg.Macros.ContainsKey("打开项目") ? cfg.Macros["打开项目"] : "PROJECT OPEN \"{DIR}\"";
                 pm.RunMacro(tpl.Replace("{DIR}", dir).Replace("{FILE}", file), PendingDir);
                 Log("已发送打开项目: " + dir);
-                SetStatus("已打开项目: " + Path.GetFileName(dir), Neu.Teal);
+                ApplyProject(dir);
             }
             catch (Exception ex) { MessageBox.Show(ex.Message); }
         }
@@ -1340,6 +1405,15 @@ namespace PmAssistant
                     catch (Exception ex) { sb.AppendLine("   ExecuteEx异常(不影响弱连接): " + ex.Message); }
                     try
                     {
+                        foreach (var pc in ProjectProbes)
+                        {
+                            try { sb.AppendLine("   项目探针[" + pc + "] = " + pm.Exec(pc)); }
+                            catch (Exception ex) { sb.AppendLine("   项目探针[" + pc + "] 异常: " + ex.Message); }
+                        }
+                    }
+                    catch { }
+                    try
+                    {
                         if (File.Exists(probe)) File.Delete(probe);
                         pm.RunMacro("FILE OPEN \"" + probe + "\" FOR WRITE AS out\r\nFILE WRITE \"ok\" TO out\r\nFILE CLOSE out", PendingDir);
                         for (int i = 0; i < 10 && !File.Exists(probe); i++) Thread.Sleep(400);
@@ -1407,6 +1481,7 @@ namespace PmAssistant
                 SetStatus("已对接 PowerMill ✔ (" + pm.ProgIdUsed + ")", Neu.Green);
                 Log("对接成功：" + pm.ProgIdUsed);
                 if (openArg != "") { var f = openArg; openArg = ""; OpenProjectFile(f); }
+                else { try { SyncPmProject(); } catch { } }
             }
             else
             {
