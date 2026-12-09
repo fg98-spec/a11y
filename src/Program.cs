@@ -18,14 +18,34 @@ using Microsoft.Win32;
 
 namespace PmAssistant
 {
-    static class Program
+        static class Program
     {
         [STAThread]
         static void Main(string[] args)
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainForm(args.Length > 0 ? args[0] : ""));
+            Application.ThreadException += (s, e) => Report(e.Exception);
+            AppDomain.CurrentDomain.UnhandledException += (s, e) => Report(e.ExceptionObject as Exception);
+            try
+            {
+                Application.Run(new MainForm(args.Length > 0 ? args[0] : ""));
+            }
+            catch (Exception ex) { Report(ex); }
+        }
+
+        static void Report(Exception ex)
+        {
+            try
+            {
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PmAssistant");
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir, "crash.log"),
+                    DateTime.Now.ToString() + "\r\n" + (ex == null ? "null" : ex.ToString()), Encoding.UTF8);
+            }
+            catch { }
+            MessageBox.Show(ex == null ? "未知错误" : ex.ToString(), "PM助手启动崩溃",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
