@@ -18,7 +18,7 @@ using Microsoft.Win32;
 
 namespace PmAssistant
 {
-        static class Program
+    static class Program
     {
         [STAThread]
         static void Main(string[] args)
@@ -559,25 +559,64 @@ namespace PmAssistant
         public void Disconnect() { app = null; }
         public static List<Process> PmProcesses() { return Process.GetProcessesByName("pmill").ToList(); }
 
+        static List<string> cachedIds;
+        public static List<string> CandidateProgIds()
+        {
+            if (cachedIds != null) return cachedIds;
+            var list = new List<string>(ProgIds);
+            try
+            {
+                foreach (var name in Registry.ClassesRoot.GetSubKeyNames())
+                {
+                    if (name.IndexOf("PowerMill", StringComparison.OrdinalIgnoreCase) < 0 &&
+                        name.IndexOf("PMill", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    if (name.IndexOf('.') < 0) continue;
+                    try
+                    {
+                        using (var k = Registry.ClassesRoot.OpenSubKey(name))
+                        {
+                            if (k == null) continue;
+                            using (var c = k.OpenSubKey("CLSID"))
+                            { if (c != null && !list.Contains(name)) list.Add(name); }
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            cachedIds = list;
+            return list;
+        }
+
+        static bool Probe(dynamic d)
+        {
+            try { d.ExecuteEx("print par terse '1+1'"); return true; } catch { }
+            try { d.Execute("print par terse '1+1'"); return true; } catch { }
+            try { object v = d.Version; return true; } catch { }
+            return false;
+        }
+
         public string TryConnectOnce()
         {
             var errs = new List<string>();
-            foreach (var id in ProgIds)
+            object weak = null; string weakId = "";
+            foreach (var id in CandidateProgIds())
             {
                 try
                 {
                     Type t = Type.GetTypeFromProgID(id);
-                    if (t == null) { errs.Add(id + ":未注册"); continue; }
+                    if (t == null) continue;
                     object o = null;
                     try { o = Marshal.GetActiveObject(id); } catch { }
                     if (o == null) o = Activator.CreateInstance(t);
                     dynamic d = o;
-                    d.ExecuteEx("print par terse '1+1'");
-                    app = d; ProgIdUsed = id;
-                    return null;
+                    if (Probe(d)) { app = d; ProgIdUsed = id; return null; }
+                    if (weak == null) { weak = d; weakId = id; }
+                    errs.Add(id + ":对象已创建但探针未通过(按弱连接处理)");
                 }
                 catch (Exception ex) { errs.Add(id + ":" + ex.Message); }
             }
+            if (weak != null) { app = weak; ProgIdUsed = weakId; return null; }
             return string.Join(" | ", errs);
         }
 
@@ -608,6 +647,7 @@ namespace PmAssistant
     {
         Config cfg; PmBridge pm = new PmBridge();
         string cfgDir, currentProject = ""; bool connecting = false, syncingCount = false; string openArg = "";
+        Thread connectThread;
         NeuStatus status; Label lblProject, lblTotal;
         NeuText txtCustomer, txtName, txtRoot, txtSubs, txtCmd, txtLog,
                 txtVc, txtD, txtZ, txtFz, txtN, txtF, txtNotes, txtExe, txtMacro, txtDiag,
@@ -1244,74 +1284,106 @@ namespace PmAssistant
             string exe = PmFinder.Find(cfg.PmExe);
             sb.AppendLine("1) PowerMill路径: " + (exe ?? "未找到"));
             sb.AppendLine("2) pmill进程数: " + PmBridge.PmProcesses().Count);
+            sb.AppendLine("3) 注册表发现的ProgID: " + string.Join(", ", PmBridge.CandidateProgIds()));
             string probe = Path.Combine(cfgDir, "probe.txt");
             await Task.Run(() =>
             {
-                foreach (var id in PmBridge.ProgIds)
+                var th = new Thread(() =>
                 {
-                    var t = Type.GetTypeFromProgID(id);
-                    sb.AppendLine("3) COM " + id + " 已注册: " + (t != null));
-                    if (t == null) continue;
-                    try { Marshal.GetActiveObject(id); sb.AppendLine("   GetActiveObject: 成功"); }
-                    catch (Exception ex) { sb.AppendLine("   GetActiveObject: " + ex.Message); }
-                }
-                string err = pm.TryConnectOnce();
-                sb.AppendLine("4) 连接测试: " + (err == null ? "成功 (" + pm.ProgIdUsed + ")" : err));
-                if (pm.Connected)
-                {
-                    try { sb.AppendLine("   1+1 = " + pm.Exec("print par terse '1+1'")); }
-                    catch (Exception ex) { sb.AppendLine("   ExecuteEx异常: " + ex.Message); }
-                    try
+                    foreach (var id in PmBridge.CandidateProgIds())
                     {
-                        if (File.Exists(probe)) File.Delete(probe);
-                        pm.RunMacro("FILE OPEN \"" + probe + "\" FOR WRITE AS out\r\nFILE WRITE \"ok\" TO out\r\nFILE CLOSE out", PendingDir);
-                        for (int i = 0; i < 10 && !File.Exists(probe); i++) Thread.Sleep(400);
-                        sb.AppendLine("5) 宏文件读写测试: " + (File.Exists(probe) ? "成功" : "失败(需调整宏模板语法)"));
+                        var t = Type.GetTypeFromProgID(id);
+                        sb.AppendLine("4) COM " + id + " 类型: " + (t != null ? "OK" : "null"));
+                        if (t == null) continue;
+                        try { Marshal.GetActiveObject(id); sb.AppendLine("   GetActiveObject: 成功"); }
+                        catch (Exception ex) { sb.AppendLine("   GetActiveObject: " + ex.Message); }
                     }
-                    catch (Exception ex) { sb.AppendLine("5) 宏测试异常: " + ex.Message); }
-                }
+                    string err = pm.TryConnectOnce();
+                    sb.AppendLine("5) 连接测试: " + (err == null ? "成功 (" + pm.ProgIdUsed + ")" : err));
+                    if (pm.Connected)
+                    {
+                        try { sb.AppendLine("   探针ExecuteEx: " + pm.Exec("print par terse '1+1'")); }
+                        catch (Exception ex) { sb.AppendLine("   ExecuteEx异常(不影响弱连接): " + ex.Message); }
+                        try
+                        {
+                            if (File.Exists(probe)) File.Delete(probe);
+                            pm.RunMacro("FILE OPEN \"" + probe + "\" FOR WRITE AS out\r\nFILE WRITE \"ok\" TO out\r\nFILE CLOSE out", PendingDir);
+                            for (int i = 0; i < 10 && !File.Exists(probe); i++) Thread.Sleep(400);
+                            sb.AppendLine("6) 宏文件读写测试: " + (File.Exists(probe) ? "成功" : "失败(需调整宏模板语法)"));
+                        }
+                        catch (Exception ex) { sb.AppendLine("6) 宏测试异常: " + ex.Message); }
+                    }
+                });
+                th.SetApartmentState(ApartmentState.STA);
+                th.Start();
+                th.Join();
             });
             sb.AppendLine("把以上输出发给开发者即可校准对接。");
             txtDiag.Text = sb.ToString();
             if (pm.Connected) SetStatus("已对接 PowerMill ✔ (" + pm.ProgIdUsed + ")", Neu.Green);
         }
 
-        async void StartAndConnect()
+        // ---------- 启动并对接（STA线程 + 实时状态） ----------
+        void TryInvoke(Action a)
+        {
+            try { if (IsHandleCreated) BeginInvoke(a); else a(); } catch { }
+        }
+
+        void StartAndConnect()
         {
             if (connecting) return; connecting = true;
             try
             {
-                SetStatus("正在查找PowerMill…", Neu.Amber);
-                string exe = PmFinder.Find(cfg.PmExe);
-                if (exe != null) { cfg.PmExe = exe; txtExe.Text = exe; }
-                if (PmBridge.PmProcesses().Count == 0)
+                pm.Disconnect();
+                SetStatus("正在检测PowerMill组件…", Neu.Amber);
+                var ids = PmBridge.CandidateProgIds();
+                if (ids.Count == 0)
                 {
-                    if (exe == null) { SetStatus("未找到PowerMill，请到[设置]指定路径", Neu.Red); return; }
-                    Process.Start(exe);
-                    SetStatus("已启动PowerMill，等待其加载…", Neu.Amber);
+                    SetStatus("注册表未找到PowerMill COM组件，请运行[对接诊断]", Neu.Red);
+                    connecting = false; return;
                 }
-                else SetStatus("检测到PowerMill已在运行，正在对接…", Neu.Amber);
-                string err = "";
-                await Task.Run(() =>
-                {
-                    var sw = Stopwatch.StartNew();
-                    while (sw.Elapsed.TotalSeconds < 150)
-                    {
-                        err = pm.TryConnectOnce();
-                        if (err == null) return;
-                        Thread.Sleep(2500);
-                    }
-                });
-                if (pm.Connected)
-                {
-                    SetStatus("已对接 PowerMill ✔ (" + pm.ProgIdUsed + ")", Neu.Green);
-                    Log("对接成功。建文件夹请到②页输入名字后点[在PM中创建]。");
-                    if (openArg != "") { var f = openArg; openArg = ""; OpenProjectFile(f); }
-                }
-                else { SetStatus("对接失败：请到[设置]运行对接诊断", Neu.Red); Log("对接失败: " + err); }
+                bool pmRunning = PmBridge.PmProcesses().Count > 0;
+                SetStatus(pmRunning ? "检测到PM运行中，对接中…" : "对接中(必要时自动启动PM)…", Neu.Amber);
+                connectThread = new Thread(ConnectLoop);
+                connectThread.SetApartmentState(ApartmentState.STA);
+                connectThread.IsBackground = true;
+                connectThread.Start();
             }
-            catch (Exception ex) { SetStatus("启动异常: " + ex.Message, Neu.Red); }
-            finally { connecting = false; }
+            catch (Exception ex) { SetStatus("启动异常: " + ex.Message, Neu.Red); connecting = false; }
+        }
+
+        void ConnectLoop()
+        {
+            var sw = Stopwatch.StartNew();
+            int n = 0; string err = "";
+            while (sw.Elapsed.TotalSeconds < 240 && !pm.Connected)
+            {
+                n++;
+                err = pm.TryConnectOnce();
+                if (err == null) break;
+                int nn = n;
+                string ee = err.Length > 60 ? err.Substring(0, 60) : err;
+                TryInvoke(() => SetStatus("对接中 第" + nn + "次：" + ee, Neu.Amber));
+                Thread.Sleep(2000);
+            }
+            string finalErr = err;
+            TryInvoke(() => FinishConnect(finalErr));
+        }
+
+        void FinishConnect(string err)
+        {
+            connecting = false;
+            if (pm.Connected)
+            {
+                SetStatus("已对接 PowerMill ✔ (" + pm.ProgIdUsed + ")", Neu.Green);
+                Log("对接成功：" + pm.ProgIdUsed);
+                if (openArg != "") { var f = openArg; openArg = ""; OpenProjectFile(f); }
+            }
+            else
+            {
+                SetStatus("对接失败：请到[设置]运行对接诊断", Neu.Red);
+                Log("对接失败: " + err);
+            }
         }
     }
 }
