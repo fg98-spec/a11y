@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -426,7 +427,7 @@ namespace PmAssistant
         }
     }
 
-    // ================= 数据与对接 =================
+    // ================= 数据 =================
     public class ToolItem
     {
         public string 刀具 { get; set; }
@@ -550,13 +551,43 @@ namespace PmAssistant
         }
     }
 
+    // ================= 常驻STA COM工作线程 =================
+    static class ComThread
+    {
+        static readonly BlockingCollection<Action> queue = new BlockingCollection<Action>();
+        static ComThread()
+        {
+            var th = new Thread(Pump);
+            th.SetApartmentState(ApartmentState.STA);
+            th.IsBackground = true;
+            th.Start();
+        }
+        static void Pump()
+        {
+            try { foreach (var a in queue.GetConsumingEnumerable()) { try { a(); } catch { } } } catch { }
+        }
+        public static void Run(Action a)
+        {
+            var tcs = new TaskCompletionSource<object>();
+            queue.Add(() => { try { a(); tcs.SetResult(null); } catch (Exception ex) { tcs.SetException(ex); } });
+            tcs.Task.GetAwaiter().GetResult();
+        }
+        public static T Run<T>(Func<T> f)
+        {
+            var tcs = new TaskCompletionSource<T>();
+            queue.Add(() => { try { tcs.SetResult(f()); } catch (Exception ex) { tcs.SetException(ex); } });
+            return tcs.Task.GetAwaiter().GetResult();
+        }
+    }
+
+    // ================= PowerMill 对接 =================
     public class PmBridge
     {
         public static readonly string[] ProgIds = { "PowerMill.Application", "PMill.Application", "PowerMill.Automation" };
-        private dynamic app;
+        object appObj;
         public string ProgIdUsed = "";
-        public bool Connected { get { return app != null; } }
-        public void Disconnect() { app = null; }
+        public bool Connected { get { return appObj != null; } }
+        public void Disconnect() { ComThread.Run(() => { appObj = null; }); }
         public static List<Process> PmProcesses() { return Process.GetProcessesByName("pmill").ToList(); }
 
         static List<string> cachedIds;
@@ -596,7 +627,7 @@ namespace PmAssistant
             return false;
         }
 
-        public string TryConnectOnce()
+        string TryConnectOnceCore()
         {
             var errs = new List<string>();
             object weak = null; string weakId = "";
@@ -610,36 +641,41 @@ namespace PmAssistant
                     try { o = Marshal.GetActiveObject(id); } catch { }
                     if (o == null) o = Activator.CreateInstance(t);
                     dynamic d = o;
-                    if (Probe(d)) { app = d; ProgIdUsed = id; return null; }
-                    if (weak == null) { weak = d; weakId = id; }
+                    if (Probe(d)) { appObj = o; ProgIdUsed = id; return null; }
+                    if (weak == null) { weak = o; weakId = id; }
                     errs.Add(id + ":对象已创建但探针未通过(按弱连接处理)");
                 }
                 catch (Exception ex) { errs.Add(id + ":" + ex.Message); }
             }
-            if (weak != null) { app = weak; ProgIdUsed = weakId; return null; }
+            if (weak != null) { appObj = weak; ProgIdUsed = weakId; return null; }
             return string.Join(" | ", errs);
         }
+        public string TryConnectOnce() { return ComThread.Run(TryConnectOnceCore); }
 
-        public string Exec(string cmd)
+        string ExecCore(string cmd)
         {
-            if (!Connected) throw new InvalidOperationException("尚未对接PowerMill");
-            return Convert.ToString(app.ExecuteEx(cmd)).Trim();
+            if (appObj == null) throw new InvalidOperationException("尚未对接PowerMill");
+            dynamic d = appObj;
+            return Convert.ToString(d.ExecuteEx(cmd)).Trim();
         }
+        public string Exec(string cmd) { return ComThread.Run(() => ExecCore(cmd)); }
 
-        public void RunMacro(string macroText, string pendingDir)
+        void RunMacroCore(string macroText, string pendingDir)
         {
-            if (!Connected)
+            if (appObj == null)
             {
                 Directory.CreateDirectory(pendingDir);
                 string f = Path.Combine(pendingDir, "pending_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".mac");
                 File.WriteAllText(f, macroText, Encoding.Default);
                 throw new InvalidOperationException("尚未对接。整批宏已保存到:\n" + f + "\n请先点[启动并对接]，或在PowerMill中手动运行该宏。");
             }
-            if (!macroText.Contains("\n")) { app.Execute(macroText); return; }
+            dynamic d = appObj;
+            if (!macroText.Contains("\n")) { d.Execute(macroText); return; }
             string tmp = Path.Combine(Path.GetTempPath(), "pmassist_" + Guid.NewGuid().ToString("N") + ".mac");
             File.WriteAllText(tmp, macroText, Encoding.Default);
-            app.Execute("MACRO RUN \"" + tmp + "\"");
+            d.Execute("MACRO RUN \"" + tmp + "\"");
         }
+        public void RunMacro(string macroText, string pendingDir) { ComThread.Run(() => RunMacroCore(macroText, pendingDir)); }
     }
 
     // ================= 主窗体 =================
@@ -917,7 +953,7 @@ namespace PmAssistant
             return names.Select(n => tpl.Replace("{TYPE}", type).Replace("{NAME}", n)).ToList();
         }
 
-        void BatchCreateFolders()
+        async void BatchCreateFolders()
         {
             if (cmbFolderType.Text.Trim() == "") { MessageBox.Show("请填写类型，如 NCProgram / Toolpath"); return; }
             if (txtFolderName.Text.Trim() == "") { MessageBox.Show("请先输入文件夹名字"); return; }
@@ -925,7 +961,7 @@ namespace PmAssistant
             try
             {
                 if (!pm.Connected) { pm.RunMacro(string.Join("\r\n", lines), PendingDir); return; }
-                foreach (var line in lines) pm.RunMacro(line, PendingDir);
+                await Task.Run(() => { foreach (var line in lines) pm.RunMacro(line, PendingDir); });
                 Log("已在PM[" + cmbFolderType.Text.Trim() + "]下创建 " + lines.Count + " 个文件夹。");
                 SetStatus("已创建 " + lines.Count + " 个文件夹", Neu.Green);
                 SaveUiToCfg(); cfg.Save(cfgDir);
@@ -1288,42 +1324,36 @@ namespace PmAssistant
             string probe = Path.Combine(cfgDir, "probe.txt");
             await Task.Run(() =>
             {
-                var th = new Thread(() =>
+                foreach (var id in PmBridge.CandidateProgIds())
                 {
-                    foreach (var id in PmBridge.CandidateProgIds())
+                    var t = Type.GetTypeFromProgID(id);
+                    sb.AppendLine("4) COM " + id + " 类型: " + (t != null ? "OK" : "null"));
+                    if (t == null) continue;
+                    try { Marshal.GetActiveObject(id); sb.AppendLine("   GetActiveObject: 成功"); }
+                    catch (Exception ex) { sb.AppendLine("   GetActiveObject: " + ex.Message); }
+                }
+                string err = pm.TryConnectOnce();
+                sb.AppendLine("5) 连接测试: " + (err == null ? "成功 (" + pm.ProgIdUsed + ")" : err));
+                if (pm.Connected)
+                {
+                    try { sb.AppendLine("   探针ExecuteEx: " + pm.Exec("print par terse '1+1'")); }
+                    catch (Exception ex) { sb.AppendLine("   ExecuteEx异常(不影响弱连接): " + ex.Message); }
+                    try
                     {
-                        var t = Type.GetTypeFromProgID(id);
-                        sb.AppendLine("4) COM " + id + " 类型: " + (t != null ? "OK" : "null"));
-                        if (t == null) continue;
-                        try { Marshal.GetActiveObject(id); sb.AppendLine("   GetActiveObject: 成功"); }
-                        catch (Exception ex) { sb.AppendLine("   GetActiveObject: " + ex.Message); }
+                        if (File.Exists(probe)) File.Delete(probe);
+                        pm.RunMacro("FILE OPEN \"" + probe + "\" FOR WRITE AS out\r\nFILE WRITE \"ok\" TO out\r\nFILE CLOSE out", PendingDir);
+                        for (int i = 0; i < 10 && !File.Exists(probe); i++) Thread.Sleep(400);
+                        sb.AppendLine("6) 宏文件读写测试: " + (File.Exists(probe) ? "成功" : "失败(需调整宏模板语法)"));
                     }
-                    string err = pm.TryConnectOnce();
-                    sb.AppendLine("5) 连接测试: " + (err == null ? "成功 (" + pm.ProgIdUsed + ")" : err));
-                    if (pm.Connected)
-                    {
-                        try { sb.AppendLine("   探针ExecuteEx: " + pm.Exec("print par terse '1+1'")); }
-                        catch (Exception ex) { sb.AppendLine("   ExecuteEx异常(不影响弱连接): " + ex.Message); }
-                        try
-                        {
-                            if (File.Exists(probe)) File.Delete(probe);
-                            pm.RunMacro("FILE OPEN \"" + probe + "\" FOR WRITE AS out\r\nFILE WRITE \"ok\" TO out\r\nFILE CLOSE out", PendingDir);
-                            for (int i = 0; i < 10 && !File.Exists(probe); i++) Thread.Sleep(400);
-                            sb.AppendLine("6) 宏文件读写测试: " + (File.Exists(probe) ? "成功" : "失败(需调整宏模板语法)"));
-                        }
-                        catch (Exception ex) { sb.AppendLine("6) 宏测试异常: " + ex.Message); }
-                    }
-                });
-                th.SetApartmentState(ApartmentState.STA);
-                th.Start();
-                th.Join();
+                    catch (Exception ex) { sb.AppendLine("6) 宏测试异常: " + ex.Message); }
+                }
             });
             sb.AppendLine("把以上输出发给开发者即可校准对接。");
             txtDiag.Text = sb.ToString();
             if (pm.Connected) SetStatus("已对接 PowerMill ✔ (" + pm.ProgIdUsed + ")", Neu.Green);
         }
 
-        // ---------- 启动并对接（STA线程 + 实时状态） ----------
+        // ---------- 启动并对接 ----------
         void TryInvoke(Action a)
         {
             try { if (IsHandleCreated) BeginInvoke(a); else a(); } catch { }
@@ -1345,7 +1375,6 @@ namespace PmAssistant
                 bool pmRunning = PmBridge.PmProcesses().Count > 0;
                 SetStatus(pmRunning ? "检测到PM运行中，对接中…" : "对接中(必要时自动启动PM)…", Neu.Amber);
                 connectThread = new Thread(ConnectLoop);
-                connectThread.SetApartmentState(ApartmentState.STA);
                 connectThread.IsBackground = true;
                 connectThread.Start();
             }
